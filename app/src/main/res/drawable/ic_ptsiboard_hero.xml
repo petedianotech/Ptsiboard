@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="156dp"
+    android:viewportWidth="320"
+    android:viewportHeight="156">
+    <!-- Ambient hero background glow card -->
+    <path android:pathData="M24,0h272c13.3,0 24,10.7 24,24v108c0,13.3 -10.7,24 -24,24H24c-13.3,0 -24,-10.7 -24,-24V24C0,10.7 10.7,0 24,0z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="320"
+                android:endY="156"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item
+                    android:color="#10182E"
+                    android:offset="0.0" />
+                <item
+                    android:color="#1B1F3B"
+                    android:offset="0.55" />
+                <item
+                    android:color="#0C2438"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft floating orb 1 -->
+    <path android:pathData="M250,-20a70,70 0 1,0 0,140a70,70 0 1,0 0,-140z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="250"
+                android:centerY="50"
+                android:gradientRadius="70"
+                android:type="radial">
+                <item
+                    android:color="#4D38BDF8"
+                    android:offset="0.0" />
+                <item
+                    android:color="#0038BDF8"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft floating orb 2 -->
+    <path android:pathData="M60,80a75,75 0 1,0 0,150a75,75 0 1,0 0,-150z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="60"
+                android:centerY="155"
+                android:gradientRadius="75"
+                android:type="radial">
+                <item
+                    android:color="#458B5CF6"
+                    android:offset="0.0" />
+                <item
+                    android:color="#008B5CF6"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Stylized translucent floating keyboard silhouette -->
+    <path
+        android:fillColor="#1AFFFFFF"
+        android:pathData="M188,36h104c8.8,0 16,7.2 16,16v58c0,8.8 -7.2,16 -16,16H188c-8.8,0 -16,-7.2 -16,-16V52c0,-8.8 7.2,-16 16,-16z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#38FFFFFF" />
+
+    <!-- Pill keys row 1 -->
+    <path android:fillColor="#2EFFFFFF" android:pathData="M186,50h14c2.2,0 4,1.8 4,4v6c0,2.2 -1.8,4 -4,4h-14c-2.2,0 -4,-1.8 -4,-4v-6c0,-2.2 1.8,-4 4,-4z" />
+    <path android:fillColor="#2EFFFFFF" android:pathData="M210,50h14c2.2,0 4,1.8 4,4v6c0,2.2 -1.8,4 -4,4h-14c-2.2,0 -4,-1.8 -4,-4v-6c0,-2.2 1.8,-4 4,-4z" />
+    <path android:fillColor="#2EFFFFFF" android:pathData="M234,50h14c2.2,0 4,1.8 4,4v6c0,2.2 -1.8,4 -4,4h-14c-2.2,0 -4,-1.8 -4,-4v-6c0,-2.2 1.8,-4 4,-4z" />
+    <path android:fillColor="#2EFFFFFF" android:pathData="M258,50h14c2.2,0 4,1.8 4,4v6c0,2.2 -1.8,4 -4,4h-14c-2.2,0 -4,-1.8 -4,-4v-6c0,-2.2 1.8,-4 4,-4z" />
+    <path android:pathData="M282,50h10c3.3,0 6,2.7 6,6v2c0,3.3 -2.7,6 -6,6h-10c-3.3,0 -6,-2.7 -6,-6v-2c0,-3.3 2.7,-6 6,-6z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="298"
+                android:endY="64"
+                android:startX="276"
+                android:startY="50"
+                android:type="linear">
+                <item android:color="#38BDF8" android:offset="0.0" />
+                <item android:color="#C084FC" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Pill keys row 2 -->
+    <path android:fillColor="#24FFFFFF" android:pathData="M194,72h16c2.2,0 4,1.8 4,4v6c0,2.2 -1.8,4 -4,4h-16c-2.2,0 -4,-1.8 -4,-4v-6c0,-2.2 1.8,-4 4,-4z" />
+    <path android:fillColor="#24FFFFFF" android:pathData="M220,72h16c2.2,0 4,1.8 4,4v6c0,2.2 -1.8,4 -4,4h-16c-2.2,0 -4,-1.8 -4,-4v-6c0,-2.2 1.8,-4 4,-4z" />
+    <path android:fillColor="#24FFFFFF" android:pathData="M246,72h16c2.2,0 4,1.8 4,4v6c0,2.2 -1.8,4 -4,4h-16c-2.2,0 -4,-1.8 -4,-4v-6c0,-2.2 1.8,-4 4,-4z" />
+    <path android:fillColor="#44818CF8" android:pathData="M272,72h18c2.2,0 4,1.8 4,4v6c0,2.2 -1.8,4 -4,4h-18c-2.2,0 -4,-1.8 -4,-4v-6c0,-2.2 1.8,-4 4,-4z" />
+
+    <!-- Spacebar row -->
+    <path android:fillColor="#24FFFFFF" android:pathData="M186,96h16c3.3,0 6,2.7 6,6v2c0,3.3 -2.7,6 -6,6h-16c-3.3,0 -6,-2.7 -6,-6v-2c0,-3.3 2.7,-6 6,-6z" />
+    <path android:pathData="M214,96h52c3.3,0 6,2.7 6,6v2c0,3.3 -2.7,6 -6,6h-52c-3.3,0 -6,-2.7 -6,-6v-2c0,-3.3 2.7,-6 6,-6z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="272"
+                android:endY="103"
+                android:startX="214"
+                android:startY="103"
+                android:type="linear">
+                <item android:color="#6638BDF8" android:offset="0.0" />
+                <item android:color="#66818CF8" android:offset="0.5" />
+                <item android:color="#66C084FC" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#5538BDF8" android:pathData="M278,96h14c3.3,0 6,2.7 6,6v2c0,3.3 -2.7,6 -6,6h-14c-3.3,0 -6,-2.7 -6,-6v-2c0,-3.3 2.7,-6 6,-6z" />
+
+    <!-- PI sparkle accents -->
+    <path
+        android:fillColor="#E0F2FE"
+        android:pathData="M287,23l2,5.5 5.5,2 -5.5,2 -2,5.5 -2,-5.5 -5.5,-2 5.5,-2z" />
+    <path
+        android:fillColor="#A5B4FC"
+        android:pathData="M164,45l1.2,3.2 3.2,1.2 -3.2,1.2 -1.2,3.2 -1.2,-3.2 -3.2,-1.2 3.2,-1.2z" />
+</vector>

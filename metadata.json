@@ -1,0 +1,6 @@
+{
+  "name": "ptsiboard",
+  "description": "Fast glassmorphic Android keyboard with One UI rounded design, 12+ dark developer gradient themes, and Petediano Intelligence (PI) AI writing tools powered by Gemini 3.5 Flash-Lite.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">ptsiboard</string>
+    <string name="ime_label">ptsiboard</string>
+    <string name="subtype_en_us">English (US)</string>
+    <string name="subtype_en_gb">English (UK)</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_themes">Themes</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_settings">Settings</string>
+    <string name="hero_subtitle">Fast rounded glass keyboard with Petediano Intelligence</string>
+    <string name="setup_enable_title">Enable ptsiboard</string>
+    <string name="setup_enable_desc">Turn on ptsiboard in Android keyboard settings</string>
+    <string name="setup_select_title">Switch Keyboard</string>
+    <string name="setup_select_desc">Pick ptsiboard as your active keyboard</string>
+    <string name="pi_button_label">PI</string>
+    <string name="pi_full_name">Petediano Intelligence</string>
+    <string name="pi_hint">Tap to fix grammar · Hold 2s for 8 AI tools</string>
+    <string name="sandbox_title">Try ptsiboard live</string>
+    <string name="sandbox_placeholder">Type here to test speed, themes, and PI...</string>
+    <string name="themes_title">Dark &amp; Gradient Themes</string>
+    <string name="tools_title">Clipboard &amp; Shortcuts</string>
+    <string name="settings_title">Keyboard &amp; PI Settings</string>
+    <string name="cd_pi_button">Petediano Intelligence AI button. Tap to fix grammar, hold 2 seconds for more options.</string>
+    <string name="cd_backspace">Delete character</string>
+    <string name="cd_shift">Toggle capital letters</string>
+    <string name="cd_space">Spacebar. Drag left or right to move cursor.</string>
+    <string name="cd_enter">Action key</string>
+    <string name="cd_emoji">Emoji panel</string>
+    <string name="cd_clipboard">Clipboard history</string>
+    <string name="cd_snippets">Quick text shortcuts</string>
+    <string name="cd_voice">Voice typing</string>
+    <string name="cd_one_hand">One-handed mode</string>
+    <string name="cd_settings">Keyboard settings</string>
+    <string name="cd_hide_keyboard">Hide keyboard</string>
+    <string name="cd_hero_art">ptsiboard rounded glass keyboard illustration</string>
+</resources>
