@@ -207,13 +207,45 @@ fun ThemesScreen(
             )
             GlassCard {
                 SliderRow(
-                    label = "Key Roundness",
+                    label = "Key Button Shape",
                     valueText = "${settings.keyCornerRadiusDp.toInt()} dp",
                     value = settings.keyCornerRadiusDp,
-                    range = 8f..26f,
+                    range = 2f..26f,
                     accent = activePalette.accentStart,
                     onValueChange = onSetCornerRadius
                 )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("Square" to 3f, "Soft" to 6f, "Round" to 12f, "Pill" to 22f).forEach { (label, dp) ->
+                        val active = kotlin.math.abs(settings.keyCornerRadiusDp - dp) <= 1.5f
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(dp.coerceAtMost(16f).dp))
+                                .background(
+                                    if (active) activePalette.accentStart.copy(alpha = 0.25f)
+                                    else GlassSurfaceElevated
+                                )
+                                .border(
+                                    1.dp,
+                                    if (active) activePalette.accentStart else Color.White.copy(alpha = 0.08f),
+                                    RoundedCornerShape(dp.coerceAtMost(16f).dp)
+                                )
+                                .clickable { onSetCornerRadius(dp) }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (active) activePalette.accentStart else TextSecondary
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 SliderRow(
                     label = "Glass Opacity",

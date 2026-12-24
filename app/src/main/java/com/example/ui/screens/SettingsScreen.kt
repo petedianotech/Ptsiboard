@@ -95,6 +95,8 @@ fun SettingsScreen(
     onSetHapticStrengthMs: (Int) -> Unit,
     onSetSoundEnabled: (Boolean) -> Unit,
     onSetIncognito: (Boolean) -> Unit,
+    onToggleToolbarTool: (String, Boolean) -> Unit,
+    onResetToolbarTools: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var apiKeyDraft by remember { mutableStateOf("") }
@@ -476,6 +478,58 @@ fun SettingsScreen(
             }
         }
 
+        // Customizable Quick Tools Grid Checklist
+        item {
+            GlassSectionTitle(
+                title = "Prediction Bar Tools",
+                subtitle = "Check or uncheck items shown when you tap ⊞ on the keyboard"
+            )
+            GlassCard {
+                com.example.data.ToolbarTool.entries.forEach { tool ->
+                    val checked = settings.enabledToolbarTools.contains(tool.id)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onToggleToolbarTool(tool.id, !checked) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.Checkbox(
+                            checked = checked,
+                            onCheckedChange = { onToggleToolbarTool(tool.id, it) },
+                            colors = androidx.compose.material3.CheckboxDefaults.colors(
+                                checkedColor = CyberCyan,
+                                checkmarkColor = Color.White
+                            )
+                        )
+                        Icon(
+                            imageVector = com.example.ime.iconForTool(tool),
+                            contentDescription = null,
+                            tint = if (checked) CyberCyan else TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = tool.label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (checked) TextPrimary else TextSecondary
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(GlassSurfaceElevated)
+                        .clickable(onClick = onResetToolbarTools)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text("Reset all tools", style = MaterialTheme.typography.labelMedium, color = CyberCyan)
+                }
+            }
+        }
+
         // Build Info Card
         item {
             GlassCard {
@@ -485,7 +539,7 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Android 7.0+ (API 24+) · Pure vector graphics · Ready for GitHub Actions release APK builds.",
+                    text = "Android 7.0+ (API 24+) · Pure vector graphics · Auto-incrementing signed GitHub Actions APK.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )

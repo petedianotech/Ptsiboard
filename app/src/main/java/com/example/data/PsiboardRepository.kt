@@ -7,6 +7,7 @@ class PsiboardRepository private constructor(private val db: PsiboardDatabase) {
     private val clipboardDao = db.clipboardDao()
     private val snippetDao = db.snippetDao()
     private val learnedWordDao = db.learnedWordDao()
+    private val transitionDao = db.transitionDao()
 
     val clipboardEntries: Flow<List<ClipboardEntry>> = clipboardDao.observeAll()
     val snippets: Flow<List<TextSnippet>> = snippetDao.observeAll()
@@ -60,13 +61,70 @@ class PsiboardRepository private constructor(private val db: PsiboardDatabase) {
         )
     }
 
+    /**
+     * Learns personal bigram and trigram next-word habits as the user types.
+     */
+    suspend fun recordWordSequence(
+        wordBeforePrevious: String,
+        previousWord: String,
+        currentWord: String
+    ) {
+        val next = currentWord.trim().lowercase()
+        if (next.length < 1 || next.length > 32) return
+        if (!next.all { it.isLetter() || it == '\'' }) return
+
+        val prev = previousWord.trim().lowercase()
+        val prev2 = wordBeforePrevious.trim().lowercase()
+        val now = System.currentTimeMillis()
+
+        if (prev.isNotEmpty() && prev.all { it.isLetter() || it == '\'' }) {
+            bumpTransition(prev, next, now)
+            if (prev2.isNotEmpty() && prev2.all { it.isLetter() || it == '\'' }) {
+                bumpTransition("$prev2 $prev", next, now)
+            }
+        }
+    }
+
+    private suspend fun bumpTransition(contextKey: String, nextWord: String, now: Long) {
+        val existing = transitionDao.find(contextKey, nextWord)
+        transitionDao.upsert(
+            WordTransition(
+                contextKey = contextKey,
+                nextWord = nextWord,
+                frequency = (existing?.frequency ?: 0) + 1,
+                lastUsed = now
+            )
+        )
+    }
+
+    suspend fun predictPersonalNextWords(
+        wordBeforePrevious: String,
+        previousWord: String,
+        limit: Int = 4
+    ): List<String> {
+        val prev = previousWord.trim().lowercase()
+        val prev2 = wordBeforePrevious.trim().lowercase()
+        val results = LinkedHashSet<String>()
+
+        if (prev2.isNotEmpty() && prev.isNotEmpty()) {
+            results.addAll(transitionDao.getNextWords("$prev2 $prev", limit))
+        }
+        if (prev.isNotEmpty() && results.size < limit) {
+            results.addAll(transitionDao.getNextWords(prev, limit))
+        }
+        return results.take(limit)
+    }
+
     suspend fun searchLearnedWords(prefix: String): List<LearnedWord> {
         if (prefix.isBlank()) return emptyList()
         return learnedWordDao.searchByPrefix(prefix.lowercase())
     }
 
     suspend fun deleteLearnedWord(word: String) = learnedWordDao.delete(word)
-    suspend fun clearLearnedWords() = learnedWordDao.clearAll()
+    suspend fun clearLearnedWords() {
+        learnedWordDao.clearAll()
+        transitionDao.clearAll()
+    }
 
     companion object {
         @Volatile

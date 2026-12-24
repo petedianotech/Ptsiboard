@@ -56,7 +56,6 @@ import kotlinx.coroutines.launch
 
 /**
  * Production Android InputMethodService supporting Android 7.0+ (API 24–37).
- * Hosts Jetpack Compose with explicit Lifecycle, ViewModelStore, and SavedState owners.
  */
 class PsiboardInputMethodService :
     InputMethodService(),
@@ -77,6 +76,7 @@ class PsiboardInputMethodService :
     private lateinit var prefs: KeyboardPrefs
     private lateinit var repository: PsiboardRepository
     private lateinit var piEngine: PiIntelligenceEngine
+    private lateinit var voiceController: VoiceTypingController
     private var clipboardManager: ClipboardManager? = null
     private var audioManager: AudioManager? = null
     private var vibrator: Vibrator? = null
@@ -94,13 +94,7 @@ class PsiboardInputMethodService :
     private val snippetItems = MutableStateFlow<List<TextSnippet>>(emptyList())
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
-        if (isPasswordField || prefs.settings.value.incognitoMode) return@OnPrimaryClipChangedListener
-        val text = clipboardManager?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
-        if (!text.isNullOrBlank()) {
-            serviceScope.launch(Dispatchers.IO) {
-                repository.saveClipboardText(text)
-            }
-        }
+        captureSystemClipboard()
     }
 
     override fun onCreate() {
@@ -111,6 +105,10 @@ class PsiboardInputMethodService :
         prefs = KeyboardPrefs.get(this)
         repository = PsiboardRepository.get(this)
         piEngine = PiIntelligenceEngine(this)
+        voiceController = VoiceTypingController(this) { spoken ->
+            currentInputConnection?.commitText("$spoken ", 1)
+            refreshCapitalizationAndSuggestions()
+        }
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         vibrator = resolveVibrator()
@@ -143,6 +141,7 @@ class PsiboardInputMethodService :
                 PtsiboardTheme {
                     val settings by prefs.settings.collectAsState()
                     val currentPiState by piState.collectAsState()
+                    val currentVoiceState by voiceController.state.collectAsState()
                     val clips by clipboardItems.collectAsState()
                     val snippets by snippetItems.collectAsState()
 
@@ -154,6 +153,7 @@ class PsiboardInputMethodService :
                         enterAction = enterAction,
                         isPasswordField = isPasswordField,
                         piState = currentPiState,
+                        voiceState = currentVoiceState,
                         clipboardEntries = clips,
                         snippets = snippets,
                         showHideButton = true,
@@ -170,6 +170,7 @@ class PsiboardInputMethodService :
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         piState.value = PiUiState.Idle
+        voiceController.stop()
         isPasswordField = detectPasswordField(info)
         enterAction = detectEnterAction(info)
         page = when (info?.inputType?.and(InputType.TYPE_MASK_CLASS)) {
@@ -177,6 +178,7 @@ class PsiboardInputMethodService :
             InputType.TYPE_CLASS_PHONE -> KeyboardPage.NUMERIC
             else -> KeyboardPage.LETTERS
         }
+        captureSystemClipboard()
         refreshCapitalizationAndSuggestions()
     }
 
@@ -194,6 +196,7 @@ class PsiboardInputMethodService :
 
     override fun onDestroy() {
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
+        voiceController.stop()
         piJob?.cancel()
         serviceScope.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
@@ -213,8 +216,8 @@ class PsiboardInputMethodService :
             val now = System.currentTimeMillis()
             val settings = prefs.settings.value
 
-            // Auto-expand snippet shortcut before committing space
             val currentWord = readCurrentWord()
+            val (prev1, prev2) = readRecentWords(includeCurrent = false)
             if (currentWord.isNotEmpty()) {
                 val match = snippetItems.value.firstOrNull { it.shortcut.equals(currentWord, ignoreCase = true) }
                 if (match != null) {
@@ -224,11 +227,13 @@ class PsiboardInputMethodService :
                     return
                 }
                 if (!isPasswordField && !settings.incognitoMode) {
-                    serviceScope.launch(Dispatchers.IO) { repository.recordWord(currentWord) }
+                    serviceScope.launch(Dispatchers.IO) {
+                        repository.recordWord(currentWord)
+                        repository.recordWordSequence(prev2, prev1, currentWord)
+                    }
                 }
             }
 
-            // Double-space period shortcut
             if (settings.doubleSpacePeriod && now - lastSpaceTapMs < 320L) {
                 val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
                 if (before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()) {
@@ -288,12 +293,16 @@ class PsiboardInputMethodService :
         val ic = currentInputConnection ?: return
         playKeyFeedback()
         val current = readCurrentWord()
+        val (prev1, prev2) = readRecentWords(includeCurrent = current.isEmpty())
         if (current.isNotEmpty()) {
             ic.deleteSurroundingText(current.length, 0)
         }
         ic.commitText("$word ", 1)
         if (!isPasswordField && !prefs.settings.value.incognitoMode) {
-            serviceScope.launch(Dispatchers.IO) { repository.recordWord(word) }
+            serviceScope.launch(Dispatchers.IO) {
+                repository.recordWord(word)
+                repository.recordWordSequence(prev2, prev1, word)
+            }
         }
         refreshCapitalizationAndSuggestions()
     }
@@ -311,9 +320,7 @@ class PsiboardInputMethodService :
                 inputText = text,
                 tone = tone ?: prefs.settings.value.piDefaultTone,
                 targetLanguage = language ?: "Spanish"
-            ).collect { state ->
-                piState.value = state
-            }
+            ).collect { piState.value = it }
         }
     }
 
@@ -346,6 +353,19 @@ class PsiboardInputMethodService :
         refreshCapitalizationAndSuggestions()
     }
 
+    override fun onPasteCurrentClipboard() {
+        val latest = clipboardManager?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+        if (!latest.isNullOrBlank()) {
+            currentInputConnection?.commitText(latest, 1)
+            if (!isPasswordField && !prefs.settings.value.incognitoMode) {
+                serviceScope.launch(Dispatchers.IO) { repository.saveClipboardText(latest) }
+            }
+            refreshCapitalizationAndSuggestions()
+        } else {
+            Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onTogglePinClipboard(entry: ClipboardEntry) {
         serviceScope.launch(Dispatchers.IO) { repository.togglePin(entry) }
     }
@@ -360,6 +380,14 @@ class PsiboardInputMethodService :
     }
 
     override fun onSelectTheme(themeId: String) = prefs.setThemeId(themeId)
+    override fun onSetHeightScale(scale: Float) = prefs.setHeightScale(scale)
+    override fun onSetCornerRadius(dp: Float) = prefs.setKeyCornerRadius(dp)
+    override fun onToggleFloating() = prefs.setFloating(!prefs.settings.value.isFloating)
+    override fun onMoveFloating(dx: Float, dy: Float) {
+        val cur = prefs.settings.value
+        prefs.setFloatingOffset(cur.floatingOffsetX + dx, cur.floatingOffsetY + dy)
+    }
+    override fun onToggleToolbarTool(toolId: String) = prefs.toggleToolbarTool(toolId)
 
     override fun onToggleOneHandMode() {
         val next = when (prefs.settings.value.oneHandMode) {
@@ -371,30 +399,47 @@ class PsiboardInputMethodService :
     }
 
     override fun onToggleIncognito() = prefs.setIncognitoMode(!prefs.settings.value.incognitoMode)
-
     override fun onToggleNumberRow() = prefs.setShowNumberRow(!prefs.settings.value.showNumberRow)
 
-    override fun onOpenVoiceInput() {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            putExtra("open_tab", "home")
+    override fun onStartVoiceTyping() {
+        if (!voiceController.hasMicPermission()) {
+            startActivity(
+                Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    putExtra("request_mic", true)
+                }
+            )
+            return
         }
-        startActivity(intent)
+        voiceController.start()
     }
+
+    override fun onStopVoiceTyping() = voiceController.stop()
 
     override fun onOpenSettings() {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            putExtra("open_tab", "settings")
-        }
-        startActivity(intent)
+        startActivity(
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                putExtra("open_tab", "settings")
+            }
+        )
     }
 
-    override fun onHideKeyboard() {
-        requestHideSelf(0)
-    }
+    override fun onHideKeyboard() = requestHideSelf(0)
 
     // ---- Helpers ----
+
+    private fun captureSystemClipboard() {
+        if (isPasswordField || prefs.settings.value.incognitoMode) return
+        val text = runCatching {
+            clipboardManager?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+        }.getOrNull()
+        if (!text.isNullOrBlank()) {
+            serviceScope.launch(Dispatchers.IO) {
+                repository.saveClipboardText(text)
+            }
+        }
+    }
 
     private fun captureTargetTextForPi(): String {
         val ic = currentInputConnection ?: return ""
@@ -428,10 +473,15 @@ class PsiboardInputMethodService :
         return if (idx >= 0) before.substring(idx + 1) else before
     }
 
-    private fun readPreviousWord(): String {
-        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty().trimEnd()
-        val parts = before.split(Regex("\\s+"))
-        return if (parts.size >= 2) parts[parts.size - 2] else parts.lastOrNull().orEmpty()
+    private fun readRecentWords(includeCurrent: Boolean): Pair<String, String> {
+        val before = currentInputConnection?.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+        val tokens = before.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val pool = if (!includeCurrent && tokens.isNotEmpty() && !before.endsWith(" ")) {
+            tokens.dropLast(1)
+        } else tokens
+        val prev1 = pool.lastOrNull().orEmpty().trim(',', '.', '!', '?')
+        val prev2 = if (pool.size >= 2) pool[pool.size - 2].trim(',', '.', '!', '?') else ""
+        return prev1 to prev2
     }
 
     private fun refreshCapitalizationAndSuggestions() {
@@ -448,12 +498,19 @@ class PsiboardInputMethodService :
 
         if (!isPasswordField && settings.showSuggestions) {
             val current = readCurrentWord()
-            val prev = readPreviousWord()
+            val (prev1, prev2) = readRecentWords(includeCurrent = current.isEmpty())
             serviceScope.launch(Dispatchers.IO) {
                 val learned = if (current.isNotEmpty()) {
                     repository.searchLearnedWords(current).map { it.word }
                 } else emptyList()
-                suggestions = SuggestionEngine.suggest(current, prev, learned)
+                val personalNext = repository.predictPersonalNextWords(prev2, prev1, limit = 4)
+                suggestions = SuggestionEngine.suggest(
+                    currentWord = current,
+                    previousWord = prev1,
+                    secondPreviousWord = prev2,
+                    learnedWords = learned,
+                    personalNextWords = personalNext
+                )
             }
         } else {
             suggestions = emptyList()

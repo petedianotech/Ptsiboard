@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "clipboard_entries")
@@ -36,12 +38,27 @@ data class LearnedWord(
     val lastUsed: Long = System.currentTimeMillis()
 )
 
+/**
+ * Stores personal bigram ("on" -> "my") and trigram ("on my" -> "way")
+ * next-word habits so ptsiboard predicts what each user usually types next.
+ */
+@Entity(
+    tableName = "word_transitions",
+    primaryKeys = ["contextKey", "nextWord"]
+)
+data class WordTransition(
+    val contextKey: String,
+    val nextWord: String,
+    val frequency: Int = 1,
+    val lastUsed: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface ClipboardDao {
-    @Query("SELECT * FROM clipboard_entries ORDER BY isPinned DESC, timestamp DESC LIMIT 60")
+    @Query("SELECT * FROM clipboard_entries ORDER BY isPinned DESC, timestamp DESC LIMIT 80")
     fun observeAll(): Flow<List<ClipboardEntry>>
 
-    @Query("SELECT * FROM clipboard_entries ORDER BY isPinned DESC, timestamp DESC LIMIT 25")
+    @Query("SELECT * FROM clipboard_entries ORDER BY isPinned DESC, timestamp DESC LIMIT 30")
     suspend fun getRecent(): List<ClipboardEntry>
 
     @Query("SELECT * FROM clipboard_entries WHERE content = :content LIMIT 1")
@@ -80,10 +97,10 @@ interface SnippetDao {
 
 @Dao
 interface LearnedWordDao {
-    @Query("SELECT * FROM learned_words ORDER BY frequency DESC, lastUsed DESC LIMIT 300")
+    @Query("SELECT * FROM learned_words ORDER BY frequency DESC, lastUsed DESC LIMIT 400")
     fun observeTop(): Flow<List<LearnedWord>>
 
-    @Query("SELECT * FROM learned_words WHERE word LIKE :prefix || '%' ORDER BY frequency DESC LIMIT 6")
+    @Query("SELECT * FROM learned_words WHERE word LIKE :prefix || '%' ORDER BY frequency DESC, lastUsed DESC LIMIT 8")
     suspend fun searchByPrefix(prefix: String): List<LearnedWord>
 
     @Query("SELECT * FROM learned_words WHERE word = :word LIMIT 1")
@@ -99,17 +116,57 @@ interface LearnedWordDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface TransitionDao {
+    @Query(
+        "SELECT nextWord FROM word_transitions " +
+            "WHERE contextKey = :contextKey " +
+            "ORDER BY frequency DESC, lastUsed DESC LIMIT :limit"
+    )
+    suspend fun getNextWords(contextKey: String, limit: Int = 5): List<String>
+
+    @Query(
+        "SELECT * FROM word_transitions " +
+            "WHERE contextKey = :contextKey AND nextWord = :nextWord LIMIT 1"
+    )
+    suspend fun find(contextKey: String, nextWord: String): WordTransition?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(transition: WordTransition)
+
+    @Query("DELETE FROM word_transitions")
+    suspend fun clearAll()
+}
+
 @Database(
-    entities = [ClipboardEntry::class, TextSnippet::class, LearnedWord::class],
-    version = 1,
+    entities = [ClipboardEntry::class, TextSnippet::class, LearnedWord::class, WordTransition::class],
+    version = 2,
     exportSchema = false
 )
 abstract class PsiboardDatabase : RoomDatabase() {
     abstract fun clipboardDao(): ClipboardDao
     abstract fun snippetDao(): SnippetDao
     abstract fun learnedWordDao(): LearnedWordDao
+    abstract fun transitionDao(): TransitionDao
 
     companion object {
+        // Preserves user clipboard, shortcuts, and dictionary across app updates.
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `word_transitions` (
+                        `contextKey` TEXT NOT NULL,
+                        `nextWord` TEXT NOT NULL,
+                        `frequency` INTEGER NOT NULL,
+                        `lastUsed` INTEGER NOT NULL,
+                        PRIMARY KEY(`contextKey`, `nextWord`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var instance: PsiboardDatabase? = null
 
@@ -119,7 +176,10 @@ abstract class PsiboardDatabase : RoomDatabase() {
                     context.applicationContext,
                     PsiboardDatabase::class.java,
                     "ptsiboard_local.db"
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
     }
 }

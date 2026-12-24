@@ -1,4 +1,4 @@
-name: Build ptsiboard Release APK
+name: Build Signed ptsiboard Release APK
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-apk:
+  build-release-apk:
     runs-on: ubuntu-latest
 
     steps:
@@ -23,54 +23,56 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Decode optional Google Services config
-        if: ${{ env.GOOGLE_SERVICES_JSON_BASE64 != '' }}
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            echo "Decoded app/google-services.json from secret."
+          fi
 
-      - name: Decode release keystore
+      - name: Decode release signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
-            echo "HAS_RELEASE_KEYSTORE=true" >> "$GITHUB_ENV"
-          else
-            echo "No KEYSTORE_BASE64 secret found. Will build debug APK instead."
-            echo "HAS_RELEASE_KEYSTORE=false" >> "$GITHUB_ENV"
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD in GitHub Actions secrets."
+            exit 1
           fi
+          echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" | grep -E "SHA1:|SHA256:"
 
       - name: Grant execute permission to gradlew
         run: chmod +x gradlew
 
       - name: Run Unit Tests
-        run: ./gradlew :app:testDebugUnitTest
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Build Signed Release APK
-        if: ${{ env.HAS_RELEASE_KEYSTORE == 'true' }}
+      - name: Build Signed Release APK (auto-increment versionCode)
         env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-        run: ./gradlew :app:assembleRelease --no-daemon
+        run: |
+          VERSION_CODE=$(( ${GITHUB_RUN_NUMBER:-1} + 10 ))
+          VERSION_NAME="1.1.${GITHUB_RUN_NUMBER:-0}"
+          echo "Building signed release APK: versionCode=$VERSION_CODE versionName=$VERSION_NAME"
+          ./gradlew :app:assembleRelease \
+            -PversionCode="$VERSION_CODE" \
+            -PversionName="$VERSION_NAME" \
+            --no-daemon
 
-      - name: Build Debug APK (Fallback when keystore secret is unset)
-        if: ${{ env.HAS_RELEASE_KEYSTORE != 'true' }}
-        run: ./gradlew :app:assembleDebug --no-daemon
+      - name: Verify APK Signature
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          ls -lh "$APK"
+          keytool -printcert -jarfile "$APK" | grep -E "SHA1:|SHA256:|Owner:" || true
 
-      - name: Upload Release APK Artifact
-        if: ${{ env.HAS_RELEASE_KEYSTORE == 'true' }}
+      - name: Upload Signed Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ptsiboard-release-apk
+          name: ptsiboard-release-signed-apk
           path: app/build/outputs/apk/release/*.apk
-
-      - name: Upload Debug APK Artifact
-        if: ${{ env.HAS_RELEASE_KEYSTORE != 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: ptsiboard-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 30

@@ -132,6 +132,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setShowNumberRow(enabled: Boolean) = prefs.setShowNumberRow(enabled)
     fun setShowKeyPopups(enabled: Boolean) = prefs.setShowKeyPopups(enabled)
     fun setHeightPreset(preset: KeyboardHeightPreset) = prefs.setHeightPreset(preset)
+    fun setHeightScale(scale: Float) = prefs.setHeightScale(scale)
+    fun setFloating(enabled: Boolean) = prefs.setFloating(enabled)
+    fun toggleFloating() = prefs.setFloating(!settings.value.isFloating)
+    fun moveFloating(dx: Float, dy: Float) {
+        val cur = settings.value
+        prefs.setFloatingOffset(cur.floatingOffsetX + dx, cur.floatingOffsetY + dy)
+    }
+    fun toggleToolbarTool(toolId: String) = prefs.toggleToolbarTool(toolId)
+    fun setToolbarToolEnabled(toolId: String, enabled: Boolean) = prefs.setToolbarToolEnabled(toolId, enabled)
+    fun resetToolbarTools() = prefs.resetToolbarTools()
     fun setHapticEnabled(enabled: Boolean) = prefs.setHapticEnabled(enabled)
     fun setHapticStrengthMs(ms: Int) = prefs.setHapticStrengthMs(ms)
     fun setSoundEnabled(enabled: Boolean) = prefs.setSoundEnabled(enabled)
@@ -219,9 +229,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) { repository.clearLearnedWords() }
     }
 
-    fun recordLearnedWord(word: String) {
+    fun getLatestSystemClipboard(): String = runCatching {
+        clipboardManager?.primaryClip?.getItemAt(0)?.coerceToText(getApplication())?.toString().orEmpty()
+    }.getOrDefault("")
+
+    fun recordLearnedWord(word: String, prev1: String = "", prev2: String = "") {
         if (!settings.value.incognitoMode) {
-            viewModelScope.launch(Dispatchers.IO) { repository.recordWord(word) }
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.recordWord(word)
+                if (prev1.isNotBlank()) {
+                    repository.recordWordSequence(prev2, prev1, word)
+                }
+            }
         }
     }
+
+    suspend fun predictPersonalNext(prev2: String, prev1: String): List<String> =
+        repository.predictPersonalNextWords(prev2, prev1, limit = 4)
 }

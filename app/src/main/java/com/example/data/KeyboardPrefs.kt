@@ -34,14 +34,42 @@ enum class OneHandMode(val id: String) {
     }
 }
 
+/**
+ * Every tool that can appear in the keyboard's quick-access tools panel.
+ * Users can check or uncheck any item right from the keyboard or Settings.
+ */
+enum class ToolbarTool(val id: String, val label: String) {
+    EMOJI("emoji", "Emoji"),
+    CLIPBOARD("clipboard", "Clipboard"),
+    SNIPPETS("snippets", "Shortcuts"),
+    VOICE("voice", "Voice"),
+    THEMES("themes", "Themes"),
+    RESIZE("resize", "Resize"),
+    FLOATING("floating", "Floating"),
+    ONE_HAND("one_hand", "One-Hand"),
+    NUMBER_ROW("number_row", "Numbers"),
+    INCOGNITO("incognito", "Incognito"),
+    SETTINGS("settings", "Settings");
+
+    companion object {
+        val defaultEnabledIds: Set<String> = entries.map { it.id }.toSet()
+    }
+}
+
 data class KeyboardSettings(
     val themeId: String = "obsidian_glass",
-    val keyCornerRadiusDp: Float = 16f,
-    val glassOpacity: Float = 0.92f,
+    // Default square-like keycaps with subtle rounded corners (customizable 2–26dp)
+    val keyCornerRadiusDp: Float = 6f,
+    val glassOpacity: Float = 0.94f,
     val showKeyBorders: Boolean = true,
     val showNumberRow: Boolean = true,
     val showKeyPopups: Boolean = true,
     val heightPreset: KeyboardHeightPreset = KeyboardHeightPreset.NORMAL,
+    val heightScale: Float = 1.0f,
+    val isFloating: Boolean = false,
+    val floatingOffsetX: Float = 0f,
+    val floatingOffsetY: Float = 0f,
+    val enabledToolbarTools: Set<String> = ToolbarTool.defaultEnabledIds,
     val hapticEnabled: Boolean = true,
     val hapticStrengthMs: Int = 18,
     val soundEnabled: Boolean = false,
@@ -59,6 +87,9 @@ data class KeyboardSettings(
     val piHasCustomKey: Boolean = false,
     val piKeyPreview: String = ""
 ) {
+    val effectiveKeyHeightDp: Float
+        get() = (heightPreset.keyHeightDp * heightScale).coerceIn(34f, 74f)
+
     companion object {
         const val DEFAULT_PI_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
@@ -78,10 +109,6 @@ data class KeyboardSettings(
     }
 }
 
-/**
- * SharedPreferences-backed reactive settings manager shared safely across
- * MainActivity and PsiboardInputMethodService with fast synchronous IME reads.
- */
 class KeyboardPrefs private constructor(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -109,16 +136,24 @@ class KeyboardPrefs private constructor(context: Context) {
         val provider = PiProviderMode.entries.firstOrNull { it.id == providerId }
             ?: PiProviderMode.FIREBASE_AI_LOGIC
 
+        val storedTools = prefs.getStringSet(KEY_ENABLED_TOOLS, null)
+        val enabledTools = storedTools?.toSet() ?: ToolbarTool.defaultEnabledIds
+
         return KeyboardSettings(
             themeId = prefs.getString(KEY_THEME_ID, "obsidian_glass") ?: "obsidian_glass",
-            keyCornerRadiusDp = prefs.getFloat(KEY_CORNER_RADIUS, 16f).coerceIn(8f, 26f),
-            glassOpacity = prefs.getFloat(KEY_GLASS_OPACITY, 0.92f).coerceIn(0.60f, 1.0f),
+            keyCornerRadiusDp = prefs.getFloat(KEY_CORNER_RADIUS, 6f).coerceIn(2f, 26f),
+            glassOpacity = prefs.getFloat(KEY_GLASS_OPACITY, 0.94f).coerceIn(0.60f, 1.0f),
             showKeyBorders = prefs.getBoolean(KEY_SHOW_BORDERS, true),
             showNumberRow = prefs.getBoolean(KEY_NUMBER_ROW, true),
             showKeyPopups = prefs.getBoolean(KEY_KEY_POPUPS, true),
             heightPreset = KeyboardHeightPreset.fromId(
                 prefs.getString(KEY_HEIGHT_PRESET, KeyboardHeightPreset.NORMAL.id).orEmpty()
             ),
+            heightScale = prefs.getFloat(KEY_HEIGHT_SCALE, 1.0f).coerceIn(0.78f, 1.40f),
+            isFloating = prefs.getBoolean(KEY_IS_FLOATING, false),
+            floatingOffsetX = prefs.getFloat(KEY_FLOAT_X, 0f).coerceIn(-120f, 120f),
+            floatingOffsetY = prefs.getFloat(KEY_FLOAT_Y, 0f).coerceIn(-160f, 40f),
+            enabledToolbarTools = enabledTools,
             hapticEnabled = prefs.getBoolean(KEY_HAPTIC_ENABLED, true),
             hapticStrengthMs = prefs.getInt(KEY_HAPTIC_MS, 18).coerceIn(5, 45),
             soundEnabled = prefs.getBoolean(KEY_SOUND_ENABLED, false),
@@ -146,12 +181,40 @@ class KeyboardPrefs private constructor(context: Context) {
     }
 
     fun setThemeId(id: String) = update { putString(KEY_THEME_ID, id) }
-    fun setKeyCornerRadius(dp: Float) = update { putFloat(KEY_CORNER_RADIUS, dp.coerceIn(8f, 26f)) }
+    fun setKeyCornerRadius(dp: Float) = update { putFloat(KEY_CORNER_RADIUS, dp.coerceIn(2f, 26f)) }
     fun setGlassOpacity(alpha: Float) = update { putFloat(KEY_GLASS_OPACITY, alpha.coerceIn(0.60f, 1.0f)) }
     fun setShowKeyBorders(enabled: Boolean) = update { putBoolean(KEY_SHOW_BORDERS, enabled) }
     fun setShowNumberRow(enabled: Boolean) = update { putBoolean(KEY_NUMBER_ROW, enabled) }
     fun setShowKeyPopups(enabled: Boolean) = update { putBoolean(KEY_KEY_POPUPS, enabled) }
     fun setHeightPreset(preset: KeyboardHeightPreset) = update { putString(KEY_HEIGHT_PRESET, preset.id) }
+    fun setHeightScale(scale: Float) = update { putFloat(KEY_HEIGHT_SCALE, scale.coerceIn(0.78f, 1.40f)) }
+    fun setFloating(enabled: Boolean) = update {
+        putBoolean(KEY_IS_FLOATING, enabled)
+        if (!enabled) {
+            putFloat(KEY_FLOAT_X, 0f)
+            putFloat(KEY_FLOAT_Y, 0f)
+        }
+    }
+    fun setFloatingOffset(dx: Float, dy: Float) = update {
+        putFloat(KEY_FLOAT_X, dx.coerceIn(-120f, 120f))
+        putFloat(KEY_FLOAT_Y, dy.coerceIn(-160f, 40f))
+    }
+    fun toggleToolbarTool(toolId: String) {
+        val current = _settings.value.enabledToolbarTools.toMutableSet()
+        if (current.contains(toolId)) {
+            if (current.size > 1) current.remove(toolId)
+        } else {
+            current.add(toolId)
+        }
+        update { putStringSet(KEY_ENABLED_TOOLS, current) }
+    }
+    fun setToolbarToolEnabled(toolId: String, enabled: Boolean) {
+        val current = _settings.value.enabledToolbarTools.toMutableSet()
+        if (enabled) current.add(toolId) else if (current.size > 1) current.remove(toolId)
+        update { putStringSet(KEY_ENABLED_TOOLS, current) }
+    }
+    fun resetToolbarTools() = update { putStringSet(KEY_ENABLED_TOOLS, ToolbarTool.defaultEnabledIds) }
+
     fun setHapticEnabled(enabled: Boolean) = update { putBoolean(KEY_HAPTIC_ENABLED, enabled) }
     fun setHapticStrengthMs(ms: Int) = update { putInt(KEY_HAPTIC_MS, ms.coerceIn(5, 45)) }
     fun setSoundEnabled(enabled: Boolean) = update { putBoolean(KEY_SOUND_ENABLED, enabled) }
@@ -196,6 +259,11 @@ class KeyboardPrefs private constructor(context: Context) {
         private const val KEY_NUMBER_ROW = "number_row"
         private const val KEY_KEY_POPUPS = "key_popups"
         private const val KEY_HEIGHT_PRESET = "height_preset"
+        private const val KEY_HEIGHT_SCALE = "height_scale"
+        private const val KEY_IS_FLOATING = "is_floating"
+        private const val KEY_FLOAT_X = "float_x"
+        private const val KEY_FLOAT_Y = "float_y"
+        private const val KEY_ENABLED_TOOLS = "enabled_toolbar_tools"
         private const val KEY_HAPTIC_ENABLED = "haptic_enabled"
         private const val KEY_HAPTIC_MS = "haptic_ms"
         private const val KEY_SOUND_ENABLED = "sound_enabled"

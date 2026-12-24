@@ -76,6 +76,7 @@ import com.example.data.TextSnippet
 import com.example.ime.EnterActionType
 import com.example.ime.KeyboardCallbacks
 import com.example.ime.PsiboardKeyboardView
+import com.example.ime.VoiceUiState
 import com.example.ui.AppTab
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GradientPillButton
@@ -106,7 +107,13 @@ fun HomeScreen(
     onTogglePinClipboard: (ClipboardEntry) -> Unit,
     onDeleteClipboard: (Long) -> Unit,
     onCopyText: (String) -> Unit,
-    onLearnWord: (String) -> Unit,
+    onGetLatestClipboard: () -> String,
+    onSetHeightScale: (Float) -> Unit,
+    onSetCornerRadius: (Float) -> Unit,
+    onToggleFloating: () -> Unit,
+    onMoveFloating: (Float, Float) -> Unit,
+    onToggleToolbarTool: (String) -> Unit,
+    onLearnWord: (String, String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -161,14 +168,21 @@ fun HomeScreen(
         if (idx >= 0) before.substring(idx + 1) else before
     }
 
-    val previousWord = remember(sandboxValue.text, sandboxValue.selection) {
-        val before = sandboxValue.text.take(sandboxValue.selection.end.coerceIn(0, sandboxValue.text.length)).trimEnd()
-        val parts = before.split(Regex("\\s+"))
-        if (parts.size >= 2) parts[parts.size - 2] else parts.lastOrNull().orEmpty()
+    val previousWords = remember(sandboxValue.text, sandboxValue.selection) {
+        val before = sandboxValue.text.take(sandboxValue.selection.end.coerceIn(0, sandboxValue.text.length))
+        val tokens = before.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val pool = if (currentWord.isNotEmpty() && tokens.isNotEmpty()) tokens.dropLast(1) else tokens
+        val p1 = pool.lastOrNull().orEmpty().trim(',', '.', '!', '?')
+        val p2 = if (pool.size >= 2) pool[pool.size - 2].trim(',', '.', '!', '?') else ""
+        p1 to p2
     }
 
-    val suggestions = remember(currentWord, previousWord) {
-        SuggestionEngine.suggest(currentWord, previousWord)
+    val suggestions = remember(currentWord, previousWords) {
+        SuggestionEngine.suggest(
+            currentWord = currentWord,
+            previousWord = previousWords.first,
+            secondPreviousWord = previousWords.second
+        )
     }
 
     val callbacks = remember(sandboxValue, settings, snippets) {
@@ -188,7 +202,7 @@ fun HomeScreen(
                         sandboxValue = TextFieldValue(nextText, TextRange(caret))
                         return
                     }
-                    onLearnWord(currentWord)
+                    onLearnWord(currentWord, previousWords.first, previousWords.second)
                 }
 
                 val nextText = s.substring(0, start) + text + s.substring(end)
@@ -226,7 +240,7 @@ fun HomeScreen(
                 val start = (end - currentWord.length).coerceAtLeast(0)
                 val nextText = s.substring(0, start) + "$word " + s.substring(end)
                 sandboxValue = TextFieldValue(nextText, TextRange(start + word.length + 1))
-                onLearnWord(word)
+                onLearnWord(word, previousWords.first, previousWords.second)
             }
 
             override fun onRunPi(action: PiAction, tone: String?, language: String?) {
@@ -251,14 +265,24 @@ fun HomeScreen(
             override fun onCopyText(text: String) = onCopyText(text)
             override fun onDismissPi() = onDismissPi()
             override fun onPasteClipboard(entry: ClipboardEntry) = onCommitText(entry.content)
+            override fun onPasteCurrentClipboard() {
+                val clip = onGetLatestClipboard()
+                if (clip.isNotBlank()) onCommitText(clip)
+            }
             override fun onTogglePinClipboard(entry: ClipboardEntry) = onTogglePinClipboard(entry)
             override fun onDeleteClipboard(id: Long) = onDeleteClipboard(id)
             override fun onInsertSnippet(snippet: TextSnippet) = onCommitText(snippet.expansion)
             override fun onSelectTheme(themeId: String) = onSelectTheme(themeId)
+            override fun onSetHeightScale(scale: Float) = onSetHeightScale(scale)
+            override fun onSetCornerRadius(dp: Float) = onSetCornerRadius(dp)
+            override fun onToggleFloating() = onToggleFloating()
+            override fun onMoveFloating(dx: Float, dy: Float) = onMoveFloating(dx, dy)
+            override fun onToggleToolbarTool(toolId: String) = onToggleToolbarTool(toolId)
             override fun onToggleOneHandMode() = onToggleOneHand()
             override fun onToggleIncognito() = onToggleIncognito()
             override fun onToggleNumberRow() = onToggleNumberRow()
-            override fun onOpenVoiceInput() = triggerVoice()
+            override fun onStartVoiceTyping() = triggerVoice()
+            override fun onStopVoiceTyping() {}
             override fun onOpenSettings() = onNavigate(AppTab.SETTINGS)
             override fun onHideKeyboard() {}
         }
@@ -505,6 +529,7 @@ fun HomeScreen(
                         enterAction = EnterActionType.SEND,
                         isPasswordField = false,
                         piState = piState,
+                        voiceState = VoiceUiState.Idle,
                         clipboardEntries = clipboardEntries,
                         snippets = snippets,
                         showHideButton = false,

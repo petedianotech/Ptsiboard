@@ -6,11 +6,14 @@ import com.example.data.TextSnippet
 
 enum class KeyboardDrawer {
     NONE,
+    ALL_TOOLS,
     EMOJI,
     CLIPBOARD,
     SNIPPETS,
     PI_MENU,
-    THEME_QUICK
+    THEME_QUICK,
+    RESIZE,
+    VOICE
 }
 
 enum class EnterActionType(val label: String) {
@@ -20,6 +23,13 @@ enum class EnterActionType(val label: String) {
     SEND("Send"),
     GO("Go"),
     NEXT("Next")
+}
+
+sealed interface VoiceUiState {
+    data object Idle : VoiceUiState
+    data object Listening : VoiceUiState
+    data class Partial(val text: String) : VoiceUiState
+    data class Error(val message: String) : VoiceUiState
 }
 
 interface KeyboardCallbacks {
@@ -34,14 +44,21 @@ interface KeyboardCallbacks {
     fun onCopyText(text: String)
     fun onDismissPi()
     fun onPasteClipboard(entry: ClipboardEntry)
+    fun onPasteCurrentClipboard()
     fun onTogglePinClipboard(entry: ClipboardEntry)
     fun onDeleteClipboard(id: Long)
     fun onInsertSnippet(snippet: TextSnippet)
     fun onSelectTheme(themeId: String)
+    fun onSetHeightScale(scale: Float)
+    fun onSetCornerRadius(dp: Float)
+    fun onToggleFloating()
+    fun onMoveFloating(dx: Float, dy: Float)
+    fun onToggleToolbarTool(toolId: String)
     fun onToggleOneHandMode()
     fun onToggleIncognito()
     fun onToggleNumberRow()
-    fun onOpenVoiceInput()
+    fun onStartVoiceTyping()
+    fun onStopVoiceTyping()
     fun onOpenSettings()
     fun onHideKeyboard()
 }

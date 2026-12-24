@@ -140,6 +140,7 @@ fun ClipboardDrawerPanel(
     entries: List<ClipboardEntry>,
     incognito: Boolean,
     onPaste: (ClipboardEntry) -> Unit,
+    onPasteCurrent: () -> Unit,
     onTogglePin: (ClipboardEntry) -> Unit,
     onDelete: (Long) -> Unit,
     onClose: () -> Unit
@@ -149,9 +150,9 @@ fun ClipboardDrawerPanel(
             .fillMaxWidth()
             .height(232.dp)
             .padding(horizontal = 8.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(palette.bgMid.copy(alpha = 0.92f))
-            .border(1.dp, palette.keyBorder, RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.bgMid.copy(alpha = 0.94f))
+            .border(1.dp, palette.keyBorder, RoundedCornerShape(18.dp))
             .padding(10.dp)
     ) {
         Row(
@@ -162,16 +163,39 @@ fun ClipboardDrawerPanel(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = palette.accentStart, modifier = Modifier.size(16.dp))
                 Text(
-                    text = if (incognito) "Clipboard (Paused in Incognito)" else "Clipboard History",
+                    text = if (incognito) "Clipboard (Paused)" else "Clipboard (${entries.size})",
                     fontFamily = OutfitFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp,
                     color = palette.keyText
                 )
             }
-            IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close clipboard", tint = palette.secondaryText, modifier = Modifier.size(18.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.accentStart.copy(alpha = 0.22f))
+                        .clickable(onClick = onPasteCurrent)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text("Paste latest", fontFamily = InterFamily, fontWeight = FontWeight.Medium, fontSize = 11.sp, color = palette.accentStart)
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close clipboard", tint = palette.secondaryText, modifier = Modifier.size(18.dp))
+                }
             }
+        }
+
+        val pinnedCount = entries.count { it.isPinned }
+        if (pinnedCount > 0) {
+            Text(
+                text = "PINNED · $pinnedCount",
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp,
+                color = palette.accentStart,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
         }
 
         if (entries.isEmpty()) {
@@ -192,12 +216,12 @@ fun ClipboardDrawerPanel(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(palette.keyBg)
                             .border(
                                 1.dp,
-                                if (entry.isPinned) palette.accentStart.copy(alpha = 0.6f) else palette.keyBorder,
-                                RoundedCornerShape(14.dp)
+                                if (entry.isPinned) palette.accentStart.copy(alpha = 0.65f) else palette.keyBorder,
+                                RoundedCornerShape(12.dp)
                             )
                             .clickable { onPaste(entry) }
                             .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),

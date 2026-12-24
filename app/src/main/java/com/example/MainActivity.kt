@@ -81,10 +81,11 @@ class MainActivity : ComponentActivity() {
             "tools" -> AppTab.TOOLS
             else -> AppTab.HOME
         }
+        val requestMic = intent?.getBooleanExtra("request_mic", false) == true
 
         setContent {
             PtsiboardTheme {
-                PtsiboardApp(initialTab = initialTab)
+                PtsiboardApp(initialTab = initialTab, requestMicOnStart = requestMic)
             }
         }
     }
@@ -95,9 +96,19 @@ private data class NavItem(val tab: AppTab, val icon: ImageVector)
 @Composable
 private fun PtsiboardApp(
     initialTab: AppTab,
+    requestMicOnStart: Boolean,
     viewModel: MainViewModel = viewModel()
 ) {
     var currentTab by rememberSaveable { mutableStateOf(initialTab) }
+
+    val micLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { }
+    androidx.compose.runtime.LaunchedEffect(requestMicOnStart) {
+        if (requestMicOnStart) {
+            micLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isImeEnabled by viewModel.isImeEnabled.collectAsStateWithLifecycle()
@@ -236,6 +247,12 @@ private fun PtsiboardApp(
                             onTogglePinClipboard = viewModel::togglePinClipboard,
                             onDeleteClipboard = viewModel::deleteClipboard,
                             onCopyText = viewModel::copyToClipboard,
+                            onGetLatestClipboard = viewModel::getLatestSystemClipboard,
+                            onSetHeightScale = viewModel::setHeightScale,
+                            onSetCornerRadius = viewModel::setKeyCornerRadius,
+                            onToggleFloating = viewModel::toggleFloating,
+                            onMoveFloating = viewModel::moveFloating,
+                            onToggleToolbarTool = viewModel::toggleToolbarTool,
                             onLearnWord = viewModel::recordLearnedWord,
                             modifier = contentModifier
                         )
@@ -286,6 +303,8 @@ private fun PtsiboardApp(
                             onSetHapticStrengthMs = viewModel::setHapticStrengthMs,
                             onSetSoundEnabled = viewModel::setSoundEnabled,
                             onSetIncognito = viewModel::setIncognitoMode,
+                            onToggleToolbarTool = viewModel::setToolbarToolEnabled,
+                            onResetToolbarTools = viewModel::resetToolbarTools,
                             modifier = contentModifier
                         )
                     }
