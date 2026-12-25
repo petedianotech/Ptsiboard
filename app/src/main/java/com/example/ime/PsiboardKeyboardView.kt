@@ -1,7 +1,6 @@
 package com.example.ime
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -10,12 +9,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
@@ -39,17 +36,16 @@ import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardCapslock
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -67,6 +64,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ai.PiAction
 import com.example.ai.PiUiState
 import com.example.core.KeyboardLayouts
 import com.example.core.KeyboardPage
@@ -83,8 +81,14 @@ import com.example.ui.theme.OutfitFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private val TopBarItemShape = RoundedCornerShape(10.dp)
+private val FloatingShape = RoundedCornerShape(20.dp)
+private val PopupShape = RoundedCornerShape(12.dp)
+private val KeyDividerWidth = 1.dp
 
 @Composable
 fun PsiboardKeyboardView(
@@ -105,20 +109,30 @@ fun PsiboardKeyboardView(
     modifier: Modifier = Modifier
 ) {
     val palette = remember(settings.themeId) { KeyboardThemes.byId(settings.themeId) }
+    val keyShape = remember(settings.keyCornerRadiusDp) {
+        RoundedCornerShape(settings.keyCornerRadiusDp.dp)
+    }
+    val keyHeight = settings.effectiveKeyHeightDp.dp
+    val bgBrush = remember(palette.id, settings.glassOpacity) {
+        Brush.linearGradient(
+            colors = listOf(
+                palette.bgStart.copy(alpha = settings.glassOpacity),
+                palette.bgMid.copy(alpha = settings.glassOpacity),
+                palette.bgEnd.copy(alpha = settings.glassOpacity)
+            )
+        )
+    }
+    val accentGradient = remember(palette.id) {
+        Brush.linearGradient(listOf(palette.accentStart, palette.accentEnd))
+    }
+
     var activeDrawer by remember { mutableStateOf(KeyboardDrawer.NONE) }
     var alternatePopupKey by remember { mutableStateOf<String?>(null) }
     var lastShiftTapTime by remember { mutableStateOf(0L) }
-    val keyRadius = settings.keyCornerRadiusDp.dp
-    val keyHeight = settings.effectiveKeyHeightDp.dp
     val haptic = LocalHapticFeedback.current
-
-    val bgBrush = Brush.linearGradient(
-        colors = listOf(
-            palette.bgStart.copy(alpha = settings.glassOpacity),
-            palette.bgMid.copy(alpha = settings.glassOpacity),
-            palette.bgEnd.copy(alpha = settings.glassOpacity)
-        )
-    )
+    val currentCallbacks by rememberUpdatedState(callbacks)
+    val currentShift by rememberUpdatedState(shiftState)
+    val currentPage by rememberUpdatedState(page)
 
     val oneHandStartPadding = if (settings.oneHandMode == OneHandMode.RIGHT) 52.dp else 0.dp
     val oneHandEndPadding = if (settings.oneHandMode == OneHandMode.LEFT) 52.dp else 0.dp
@@ -138,9 +152,9 @@ fun PsiboardKeyboardView(
                 )
             }
             .padding(horizontal = 10.dp, vertical = 6.dp)
-            .shadow(16.dp, RoundedCornerShape(20.dp))
-            .clip(RoundedCornerShape(20.dp))
-            .border(1.dp, palette.accentStart.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            .shadow(14.dp, FloatingShape)
+            .clip(FloatingShape)
+            .border(1.dp, palette.accentStart.copy(alpha = 0.45f), FloatingShape)
     } else Modifier
 
     Column(
@@ -164,7 +178,7 @@ fun PsiboardKeyboardView(
                     .pointerInput(Unit) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
-                            callbacks.onMoveFloating(dragAmount.x, dragAmount.y)
+                            currentCallbacks.onMoveFloating(dragAmount.x, dragAmount.y)
                         }
                     }
                     .padding(horizontal = 10.dp),
@@ -177,65 +191,76 @@ fun PsiboardKeyboardView(
                     fontSize = 10.sp,
                     color = palette.secondaryText
                 )
-                Icon(Icons.Rounded.DragHandle, contentDescription = "Drag keyboard", tint = palette.accentStart, modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Rounded.DragHandle,
+                    contentDescription = "Drag keyboard",
+                    tint = palette.accentStart,
+                    modifier = Modifier.size(18.dp)
+                )
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { callbacks.onToggleFloating() }
+                        .clickable { currentCallbacks.onToggleFloating() }
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Text("Dock", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, color = palette.accentStart)
+                    Text(
+                        "Dock",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp,
+                        color = palette.accentStart
+                    )
                 }
             }
         }
 
-        // Voice Listening Bar (built-in Google SpeechRecognizer)
+        // Voice Listening Bar (built-in Google SpeechRecognizer, launched from ⊞ Quick Tools)
         AnimatedVisibility(
             visible = voiceState !is VoiceUiState.Idle,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+            enter = expandVertically(tween(120)) + fadeIn(tween(100)),
+            exit = shrinkVertically(tween(100)) + fadeOut(tween(80))
         ) {
             VoiceListeningBar(
                 state = voiceState,
                 palette = palette,
-                onStop = callbacks::onStopVoiceTyping,
-                onRetry = callbacks::onStartVoiceTyping
+                onStop = currentCallbacks::onStopVoiceTyping,
+                onRetry = currentCallbacks::onStartVoiceTyping
             )
         }
 
         // PI streaming / result card
         AnimatedVisibility(
             visible = piState !is PiUiState.Idle,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+            enter = expandVertically(tween(120)) + fadeIn(tween(100)),
+            exit = shrinkVertically(tween(100)) + fadeOut(tween(80))
         ) {
             PiResultCard(
                 state = piState,
                 palette = palette,
-                onApply = { result, orig -> callbacks.onApplyPiResult(result, orig) },
-                onUndo = { orig -> callbacks.onUndoPi(orig) },
-                onCopy = { text -> callbacks.onCopyText(text) },
-                onRetry = { action -> callbacks.onRunPi(action, null, null) },
-                onDismiss = { callbacks.onDismissPi() }
+                onApply = { result, orig -> currentCallbacks.onApplyPiResult(result, orig) },
+                onUndo = { orig -> currentCallbacks.onUndoPi(orig) },
+                onCopy = { text -> currentCallbacks.onCopyText(text) },
+                onRetry = { action -> currentCallbacks.onRunPi(action, null, null) },
+                onDismiss = { currentCallbacks.onDismissPi() }
             )
         }
 
-        // Top Bar: All-Tools button (⊞) + PI button + Smart Suggestions + Mic
+        // Top Bar: All-Tools button (⊞) + Wide Smart Predictions + Compact PI button (right side)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(42.dp)
                 .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // All Tools grid toggle (customizable check/uncheck!)
+            // All Tools grid toggle (customizable check/uncheck)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .testTag("all_tools_button")
                     .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(TopBarItemShape)
                     .background(
                         if (activeDrawer == KeyboardDrawer.ALL_TOOLS) palette.accentStart.copy(alpha = 0.28f)
                         else palette.toolbarGlass
@@ -256,35 +281,14 @@ fun PsiboardKeyboardView(
                 )
             }
 
-            // Glowing PI (Petediano Intelligence) pill button
-            PiHoldButton(
-                palette = palette,
-                isActive = activeDrawer == KeyboardDrawer.PI_MENU,
-                isBusy = piState is PiUiState.Loading || piState is PiUiState.Streaming,
-                onQuickTap = {
-                    if (!isPasswordField) {
-                        activeDrawer = KeyboardDrawer.NONE
-                        callbacks.onRunPi(com.example.ai.PiAction.FIX_GRAMMAR, null, null)
-                    }
-                },
-                onLongHoldComplete = {
-                    if (!isPasswordField) {
-                        activeDrawer = if (activeDrawer == KeyboardDrawer.PI_MENU) {
-                            KeyboardDrawer.NONE
-                        } else {
-                            KeyboardDrawer.PI_MENU
-                        }
-                    }
-                }
-            )
-
-            // Center Smart Next-Word Prediction Strip
-            if (!settings.showSuggestions || isPasswordField || suggestions.isEmpty()) {
+            // Center Smart Next-Word Prediction Strip (wider with mic removed)
+            val visibleSuggestions = remember(suggestions) { suggestions.take(3) }
+            if (!settings.showSuggestions || isPasswordField || visibleSuggestions.isEmpty()) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .height(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(TopBarItemShape)
                         .background(palette.toolbarGlass)
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -304,11 +308,12 @@ fun PsiboardKeyboardView(
                     modifier = Modifier
                         .weight(1f)
                         .height(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(TopBarItemShape)
                         .background(palette.toolbarGlass),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    suggestions.take(3).forEachIndexed { idx, word ->
+                    val lastIdx = visibleSuggestions.lastIndex
+                    visibleSuggestions.forEachIndexed { idx, word ->
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -316,10 +321,12 @@ fun PsiboardKeyboardView(
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
-                                    if (settings.hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    callbacks.onApplySuggestion(word)
+                                    if (settings.hapticEnabled) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    currentCallbacks.onApplySuggestion(word)
                                 }
-                                .padding(horizontal = 3.dp)
+                                .padding(horizontal = 4.dp)
                         ) {
                             Text(
                                 text = word,
@@ -331,10 +338,10 @@ fun PsiboardKeyboardView(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (idx < suggestions.take(3).lastIndex) {
+                        if (idx < lastIdx) {
                             Box(
                                 modifier = Modifier
-                                    .width(1.dp)
+                                    .width(KeyDividerWidth)
                                     .height(14.dp)
                                     .background(palette.keyBorder)
                             )
@@ -343,42 +350,34 @@ fun PsiboardKeyboardView(
                 }
             }
 
-            // Built-in Google Voice Typing mic button
-            if (settings.enabledToolbarTools.contains(ToolbarTool.VOICE.id)) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .testTag("voice_typing_button")
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (voiceState is VoiceUiState.Listening || voiceState is VoiceUiState.Partial) {
-                                palette.accentStart
-                            } else palette.toolbarGlass
-                        )
-                        .clickable {
-                            if (voiceState is VoiceUiState.Listening || voiceState is VoiceUiState.Partial) {
-                                callbacks.onStopVoiceTyping()
-                            } else {
-                                callbacks.onStartVoiceTyping()
-                            }
+            // Compact PI button (moved into the former mic slot, no sparkle icon)
+            PiHoldButton(
+                palette = palette,
+                isActive = activeDrawer == KeyboardDrawer.PI_MENU,
+                isBusy = piState is PiUiState.Loading || piState is PiUiState.Streaming,
+                onQuickTap = {
+                    if (!isPasswordField) {
+                        activeDrawer = KeyboardDrawer.NONE
+                        currentCallbacks.onRunPi(PiAction.FIX_GRAMMAR, null, null)
+                    }
+                },
+                onLongHoldComplete = {
+                    if (!isPasswordField) {
+                        activeDrawer = if (activeDrawer == KeyboardDrawer.PI_MENU) {
+                            KeyboardDrawer.NONE
+                        } else {
+                            KeyboardDrawer.PI_MENU
                         }
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mic,
-                        contentDescription = "Voice typing",
-                        tint = if (voiceState is VoiceUiState.Listening || voiceState is VoiceUiState.Partial) Color.White else palette.keyText,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    }
                 }
-            }
+            )
         }
 
         // Long-press alternate character strip
         AnimatedVisibility(
             visible = alternatePopupKey != null,
-            enter = fadeIn(tween(80)) + expandVertically(),
-            exit = fadeOut(tween(80)) + shrinkVertically()
+            enter = fadeIn(tween(60)) + expandVertically(tween(80)),
+            exit = fadeOut(tween(60)) + shrinkVertically(tween(80))
         ) {
             val alternates = alternatePopupKey?.let { KeyboardLayouts.longPressAlternates[it.lowercase()] }.orEmpty()
             if (alternates.isNotEmpty()) {
@@ -386,9 +385,9 @@ fun PsiboardKeyboardView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(PopupShape)
                         .background(palette.bgEnd.copy(alpha = 0.96f))
-                        .border(1.dp, palette.accentStart.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                        .border(1.dp, palette.accentStart.copy(alpha = 0.6f), PopupShape)
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -401,7 +400,7 @@ fun PsiboardKeyboardView(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(palette.keyBg)
                                 .clickable {
-                                    callbacks.onCommitText(alt)
+                                    currentCallbacks.onCommitText(alt)
                                     alternatePopupKey = null
                                 }
                                 .padding(horizontal = 14.dp)
@@ -432,31 +431,31 @@ fun PsiboardKeyboardView(
                         ToolbarTool.THEMES -> activeDrawer = KeyboardDrawer.THEME_QUICK
                         ToolbarTool.RESIZE -> activeDrawer = KeyboardDrawer.RESIZE
                         ToolbarTool.FLOATING -> {
-                            callbacks.onToggleFloating()
+                            currentCallbacks.onToggleFloating()
                             activeDrawer = KeyboardDrawer.NONE
                         }
-                        ToolbarTool.ONE_HAND -> callbacks.onToggleOneHandMode()
-                        ToolbarTool.NUMBER_ROW -> callbacks.onToggleNumberRow()
-                        ToolbarTool.INCOGNITO -> callbacks.onToggleIncognito()
+                        ToolbarTool.ONE_HAND -> currentCallbacks.onToggleOneHandMode()
+                        ToolbarTool.NUMBER_ROW -> currentCallbacks.onToggleNumberRow()
+                        ToolbarTool.INCOGNITO -> currentCallbacks.onToggleIncognito()
                         ToolbarTool.VOICE -> {
                             activeDrawer = KeyboardDrawer.NONE
-                            callbacks.onStartVoiceTyping()
+                            currentCallbacks.onStartVoiceTyping()
                         }
                         ToolbarTool.SETTINGS -> {
                             activeDrawer = KeyboardDrawer.NONE
-                            callbacks.onOpenSettings()
+                            currentCallbacks.onOpenSettings()
                         }
                     }
                 },
-                onToggleToolEnabled = callbacks::onToggleToolbarTool,
+                onToggleToolEnabled = currentCallbacks::onToggleToolbarTool,
                 onClose = { activeDrawer = KeyboardDrawer.NONE }
             )
             KeyboardDrawer.RESIZE -> ResizeDrawerPanel(
                 palette = palette,
                 settings = settings,
-                onHeightScaleChange = callbacks::onSetHeightScale,
-                onCornerRadiusChange = callbacks::onSetCornerRadius,
-                onToggleFloating = callbacks::onToggleFloating,
+                onHeightScaleChange = currentCallbacks::onSetHeightScale,
+                onCornerRadiusChange = currentCallbacks::onSetCornerRadius,
+                onToggleFloating = currentCallbacks::onToggleFloating,
                 onClose = { activeDrawer = KeyboardDrawer.NONE }
             )
             KeyboardDrawer.PI_MENU -> PiActionMenuPanel(
@@ -465,14 +464,14 @@ fun PsiboardKeyboardView(
                 modelId = settings.piModelId,
                 onRunAction = { action, tone, lang ->
                     activeDrawer = KeyboardDrawer.NONE
-                    callbacks.onRunPi(action, tone, lang)
+                    currentCallbacks.onRunPi(action, tone, lang)
                 },
                 onClose = { activeDrawer = KeyboardDrawer.NONE }
             )
             KeyboardDrawer.EMOJI -> EmojiDrawerPanel(
                 palette = palette,
-                onEmojiClick = { emoji -> callbacks.onCommitText(emoji) },
-                onBackspace = { callbacks.onDeleteBackward(false) },
+                onEmojiClick = { emoji -> currentCallbacks.onCommitText(emoji) },
+                onBackspace = { currentCallbacks.onDeleteBackward(false) },
                 onClose = { activeDrawer = KeyboardDrawer.NONE }
             )
             KeyboardDrawer.CLIPBOARD -> ClipboardDrawerPanel(
@@ -480,29 +479,29 @@ fun PsiboardKeyboardView(
                 entries = clipboardEntries,
                 incognito = settings.incognitoMode,
                 onPaste = { entry ->
-                    callbacks.onPasteClipboard(entry)
+                    currentCallbacks.onPasteClipboard(entry)
                     activeDrawer = KeyboardDrawer.NONE
                 },
                 onPasteCurrent = {
-                    callbacks.onPasteCurrentClipboard()
+                    currentCallbacks.onPasteCurrentClipboard()
                     activeDrawer = KeyboardDrawer.NONE
                 },
-                onTogglePin = callbacks::onTogglePinClipboard,
-                onDelete = callbacks::onDeleteClipboard,
+                onTogglePin = currentCallbacks::onTogglePinClipboard,
+                onDelete = currentCallbacks::onDeleteClipboard,
                 onClose = { activeDrawer = KeyboardDrawer.NONE }
             )
             KeyboardDrawer.SNIPPETS -> SnippetsDrawerPanel(
                 palette = palette,
                 snippets = snippets,
                 onInsert = { snippet ->
-                    callbacks.onInsertSnippet(snippet)
+                    currentCallbacks.onInsertSnippet(snippet)
                     activeDrawer = KeyboardDrawer.NONE
                 },
                 onClose = { activeDrawer = KeyboardDrawer.NONE }
             )
             KeyboardDrawer.THEME_QUICK -> QuickThemeDrawerPanel(
                 currentPalette = palette,
-                onSelectTheme = callbacks::onSelectTheme,
+                onSelectTheme = currentCallbacks::onSelectTheme,
                 onClose = { activeDrawer = KeyboardDrawer.NONE }
             )
             else -> {
@@ -511,25 +510,37 @@ fun PsiboardKeyboardView(
                     KeyboardPage.NUMERIC -> NumericKeypad(
                         palette = palette,
                         keyHeight = keyHeight + 6.dp,
-                        keyRadius = keyRadius,
+                        keyShape = keyShape,
+                        accentGradient = accentGradient,
                         showBorders = settings.showKeyBorders,
                         enterAction = enterAction,
-                        onKey = { callbacks.onCommitText(it) },
-                        onBackspace = { callbacks.onDeleteBackward(false) },
-                        onEnter = callbacks::onEnterAction,
+                        onKey = { currentCallbacks.onCommitText(it) },
+                        onBackspace = { currentCallbacks.onDeleteBackward(false) },
+                        onEnter = currentCallbacks::onEnterAction,
                         onSwitchLetters = { onPageChange(KeyboardPage.LETTERS) }
                     )
                     KeyboardPage.LETTERS, KeyboardPage.SYMBOLS_1, KeyboardPage.SYMBOLS_2 -> {
+                        val onLetterTap = remember(onShiftChange) {
+                            { text: String ->
+                                alternatePopupKey = null
+                                currentCallbacks.onCommitText(text)
+                                if (currentShift == ShiftState.SHIFTED && currentPage == KeyboardPage.LETTERS) {
+                                    onShiftChange(ShiftState.LOWER)
+                                }
+                            }
+                        }
+                        val onLongPress = remember { { raw: String -> alternatePopupKey = raw } }
+
                         if (settings.showNumberRow && page == KeyboardPage.LETTERS) {
                             KeyRow(
                                 keys = KeyboardLayouts.numberRow,
                                 palette = palette,
                                 keyHeight = (keyHeight * 0.78f).coerceAtLeast(32.dp),
-                                keyRadius = keyRadius,
+                                keyShape = keyShape,
                                 showBorders = settings.showKeyBorders,
                                 showHints = false,
                                 shiftState = ShiftState.LOWER,
-                                onKeyTap = { callbacks.onCommitText(it) },
+                                onKeyTap = { currentCallbacks.onCommitText(it) },
                                 onKeyLongPress = {}
                             )
                         }
@@ -554,37 +565,25 @@ fun PsiboardKeyboardView(
                             keys = row1,
                             palette = palette,
                             keyHeight = keyHeight,
-                            keyRadius = keyRadius,
+                            keyShape = keyShape,
                             showBorders = settings.showKeyBorders,
                             showHints = page == KeyboardPage.LETTERS && !settings.showNumberRow,
                             shiftState = shiftState,
-                            onKeyTap = { text ->
-                                alternatePopupKey = null
-                                callbacks.onCommitText(text)
-                                if (shiftState == ShiftState.SHIFTED && page == KeyboardPage.LETTERS) {
-                                    onShiftChange(ShiftState.LOWER)
-                                }
-                            },
-                            onKeyLongPress = { key -> alternatePopupKey = key }
+                            onKeyTap = onLetterTap,
+                            onKeyLongPress = onLongPress
                         )
 
                         KeyRow(
                             keys = row2,
                             palette = palette,
                             keyHeight = keyHeight,
-                            keyRadius = keyRadius,
+                            keyShape = keyShape,
                             showBorders = settings.showKeyBorders,
                             showHints = false,
                             shiftState = shiftState,
                             horizontalPadding = if (page == KeyboardPage.LETTERS) 14.dp else 0.dp,
-                            onKeyTap = { text ->
-                                alternatePopupKey = null
-                                callbacks.onCommitText(text)
-                                if (shiftState == ShiftState.SHIFTED && page == KeyboardPage.LETTERS) {
-                                    onShiftChange(ShiftState.LOWER)
-                                }
-                            },
-                            onKeyLongPress = { key -> alternatePopupKey = key }
+                            onKeyTap = onLetterTap,
+                            onKeyLongPress = onLongPress
                         )
 
                         Row(
@@ -597,8 +596,9 @@ fun PsiboardKeyboardView(
                             if (page == KeyboardPage.LETTERS) {
                                 SpecialKeyButton(
                                     palette = palette,
+                                    accentGradient = accentGradient,
                                     height = keyHeight,
-                                    radius = keyRadius,
+                                    shape = keyShape,
                                     showBorder = settings.showKeyBorders,
                                     active = shiftState != ShiftState.LOWER,
                                     modifier = Modifier.weight(1.45f),
@@ -624,8 +624,9 @@ fun PsiboardKeyboardView(
                             } else {
                                 SpecialKeyButton(
                                     palette = palette,
+                                    accentGradient = accentGradient,
                                     height = keyHeight,
-                                    radius = keyRadius,
+                                    shape = keyShape,
                                     showBorder = settings.showKeyBorders,
                                     active = page == KeyboardPage.SYMBOLS_2,
                                     modifier = Modifier.weight(1.45f),
@@ -651,32 +652,27 @@ fun PsiboardKeyboardView(
                                     raw.uppercase()
                                 } else raw
                                 GlassKeyCap(
+                                    rawKey = raw,
                                     label = display,
                                     hint = null,
                                     palette = palette,
                                     height = keyHeight,
-                                    radius = keyRadius,
+                                    shape = keyShape,
                                     showBorder = settings.showKeyBorders,
                                     modifier = Modifier.weight(1f),
-                                    onTap = {
-                                        alternatePopupKey = null
-                                        callbacks.onCommitText(display)
-                                        if (shiftState == ShiftState.SHIFTED && page == KeyboardPage.LETTERS) {
-                                            onShiftChange(ShiftState.LOWER)
-                                        }
-                                    },
-                                    onLongPress = { alternatePopupKey = raw }
+                                    onTap = { onLetterTap(display) },
+                                    onLongPress = { onLongPress(raw) }
                                 )
                             }
 
                             RepeatingBackspaceKey(
                                 palette = palette,
                                 height = keyHeight,
-                                radius = keyRadius,
+                                shape = keyShape,
                                 showBorder = settings.showKeyBorders,
                                 allowWordDelete = settings.backspaceWordDelete,
                                 modifier = Modifier.weight(1.45f),
-                                onDelete = callbacks::onDeleteBackward
+                                onDelete = currentCallbacks::onDeleteBackward
                             )
                         }
 
@@ -689,8 +685,9 @@ fun PsiboardKeyboardView(
                         ) {
                             SpecialKeyButton(
                                 palette = palette,
+                                accentGradient = accentGradient,
                                 height = keyHeight,
-                                radius = keyRadius,
+                                shape = keyShape,
                                 showBorder = settings.showKeyBorders,
                                 active = page != KeyboardPage.LETTERS,
                                 modifier = Modifier.weight(1.35f),
@@ -711,21 +708,23 @@ fun PsiboardKeyboardView(
                             }
 
                             GlassKeyCap(
+                                rawKey = ",",
                                 label = ",",
                                 hint = null,
                                 palette = palette,
                                 height = keyHeight,
-                                radius = keyRadius,
+                                shape = keyShape,
                                 showBorder = settings.showKeyBorders,
                                 modifier = Modifier.weight(0.85f),
-                                onTap = { callbacks.onCommitText(",") },
+                                onTap = { currentCallbacks.onCommitText(",") },
                                 onLongPress = { alternatePopupKey = "," }
                             )
 
                             SpecialKeyButton(
                                 palette = palette,
+                                accentGradient = accentGradient,
                                 height = keyHeight,
-                                radius = keyRadius,
+                                shape = keyShape,
                                 showBorder = settings.showKeyBorders,
                                 active = false,
                                 modifier = Modifier.weight(0.95f),
@@ -743,33 +742,34 @@ fun PsiboardKeyboardView(
                                 label = if (settings.incognitoMode) "ptsiboard · incognito" else "ptsiboard",
                                 palette = palette,
                                 height = keyHeight,
-                                radius = keyRadius,
+                                shape = keyShape,
                                 showBorder = settings.showKeyBorders,
                                 enableCursorSwipe = settings.spaceCursorSwipe,
                                 modifier = Modifier.weight(3.6f),
-                                onTap = { callbacks.onCommitText(" ") },
-                                onMoveCursor = callbacks::onMoveCursor
+                                onTap = { currentCallbacks.onCommitText(" ") },
+                                onMoveCursor = currentCallbacks::onMoveCursor
                             )
 
                             GlassKeyCap(
+                                rawKey = ".",
                                 label = ".",
                                 hint = null,
                                 palette = palette,
                                 height = keyHeight,
-                                radius = keyRadius,
+                                shape = keyShape,
                                 showBorder = settings.showKeyBorders,
                                 modifier = Modifier.weight(0.85f),
-                                onTap = { callbacks.onCommitText(".") },
+                                onTap = { currentCallbacks.onCommitText(".") },
                                 onLongPress = { alternatePopupKey = "." }
                             )
 
                             EnterActionKey(
                                 enterAction = enterAction,
-                                palette = palette,
+                                accentGradient = accentGradient,
                                 height = keyHeight,
-                                radius = keyRadius,
+                                shape = keyShape,
                                 modifier = Modifier.weight(1.5f),
-                                onClick = callbacks::onEnterAction
+                                onClick = currentCallbacks::onEnterAction
                             )
                         }
 
@@ -783,8 +783,8 @@ fun PsiboardKeyboardView(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable(onClick = callbacks::onHideKeyboard)
+                                        .clip(TopBarItemShape)
+                                        .clickable(onClick = currentCallbacks::onHideKeyboard)
                                         .padding(horizontal = 12.dp, vertical = 2.dp)
                                 ) {
                                     Icon(
@@ -796,7 +796,7 @@ fun PsiboardKeyboardView(
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(TopBarItemShape)
                                         .clickable { activeDrawer = KeyboardDrawer.RESIZE }
                                         .padding(horizontal = 12.dp, vertical = 2.dp)
                                 ) {
@@ -821,7 +821,7 @@ private fun KeyRow(
     keys: List<String>,
     palette: KeyboardThemePalette,
     keyHeight: Dp,
-    keyRadius: Dp,
+    keyShape: Shape,
     showBorders: Boolean,
     showHints: Boolean,
     shiftState: ShiftState,
@@ -840,11 +840,12 @@ private fun KeyRow(
                 raw.uppercase()
             } else raw
             GlassKeyCap(
+                rawKey = raw,
                 label = label,
-                hint = if (showHints) KeyboardLayouts.keyHintDigits[raw.lowercase()] else null,
+                hint = if (showHints) KeyboardLayouts.keyHintDigits[raw] else null,
                 palette = palette,
                 height = keyHeight,
-                radius = keyRadius,
+                shape = keyShape,
                 showBorder = showBorders,
                 modifier = Modifier.weight(1f),
                 onTap = { onKeyTap(label) },
@@ -854,48 +855,62 @@ private fun KeyRow(
     }
 }
 
+/**
+ * Low-RAM, ultra-responsive key cap:
+ * - Zero Animatable / MutableInteractionSource allocations per key.
+ * - Keyed on rawKey (not display label) so shift case flips never drop taps mid-press.
+ * - Fires visual press highlight immediately on finger down.
+ */
 @Composable
 private fun GlassKeyCap(
+    rawKey: String,
     label: String,
     hint: String?,
     palette: KeyboardThemePalette,
     height: Dp,
-    radius: Dp,
+    shape: Shape,
     showBorder: Boolean,
     modifier: Modifier = Modifier,
     onTap: () -> Unit,
     onLongPress: () -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val bgColor by animateColorAsState(
-        targetValue = if (pressed) palette.keyBgPressed else palette.keyBg,
-        animationSpec = tween(40),
-        label = "keyBg"
-    )
-    val shape = RoundedCornerShape(radius)
+    var pressed by remember { mutableStateOf(false) }
+    val currentTap by rememberUpdatedState(onTap)
+    val currentLongPress by rememberUpdatedState(onLongPress)
+    val hasAlternates = remember(rawKey) {
+        KeyboardLayouts.longPressAlternates.containsKey(rawKey.lowercase())
+    }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .height(height)
             .clip(shape)
-            .background(bgColor)
-            .then(
-                if (showBorder) Modifier.border(0.75.dp, palette.keyBorder, shape)
-                else Modifier
-            )
-            .pointerInput(label) {
-                detectTapGestures(
-                    onPress = { offset ->
-                        val press = androidx.compose.foundation.interaction.PressInteraction.Press(offset)
-                        interactionSource.emit(press)
-                        tryAwaitRelease()
-                        interactionSource.emit(androidx.compose.foundation.interaction.PressInteraction.Release(press))
-                    },
-                    onTap = { onTap() },
-                    onLongPress = { onLongPress() }
-                )
+            .background(if (pressed) palette.keyBgPressed else palette.keyBg)
+            .then(if (showBorder) Modifier.border(0.75.dp, palette.keyBorder, shape) else Modifier)
+            .pointerInput(rawKey, hasAlternates) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    if (hasAlternates) {
+                        val up = withTimeoutOrNull(320L) {
+                            waitForUpOrCancellation()
+                        }
+                        if (up != null) {
+                            pressed = false
+                            currentTap()
+                        } else {
+                            // Finger still down after timeout -> show alternates popup
+                            currentLongPress()
+                            waitForUpOrCancellation()
+                            pressed = false
+                        }
+                    } else {
+                        val up = waitForUpOrCancellation()
+                        pressed = false
+                        if (up != null) currentTap()
+                    }
+                }
             }
     ) {
         if (!hint.isNullOrEmpty()) {
@@ -923,26 +938,26 @@ private fun GlassKeyCap(
 @Composable
 private fun SpecialKeyButton(
     palette: KeyboardThemePalette,
+    accentGradient: Brush,
     height: Dp,
-    radius: Dp,
+    shape: Shape,
     showBorder: Boolean,
     active: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    val shape = RoundedCornerShape(radius)
-    val bg = if (active) {
-        Brush.linearGradient(listOf(palette.accentStart, palette.accentEnd))
+    val baseMod = modifier
+        .height(height)
+        .clip(shape)
+    val bgMod = if (active) {
+        baseMod.background(accentGradient)
     } else {
-        Brush.linearGradient(listOf(palette.specialKeyBg, palette.specialKeyBg))
+        baseMod.background(palette.specialKeyBg)
     }
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier
-            .height(height)
-            .clip(shape)
-            .background(bg)
+        modifier = bgMod
             .then(
                 if (showBorder && !active) Modifier.border(0.75.dp, palette.keyBorder, shape)
                 else Modifier
@@ -957,14 +972,15 @@ private fun SpecialKeyButton(
 private fun RepeatingBackspaceKey(
     palette: KeyboardThemePalette,
     height: Dp,
-    radius: Dp,
+    shape: Shape,
     showBorder: Boolean,
     allowWordDelete: Boolean,
     modifier: Modifier = Modifier,
     onDelete: (Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val shape = RoundedCornerShape(radius)
+    val currentOnDelete by rememberUpdatedState(onDelete)
+    val currentAllowWord by rememberUpdatedState(allowWordDelete)
     var pressed by remember { mutableStateOf(false) }
 
     Box(
@@ -974,25 +990,27 @@ private fun RepeatingBackspaceKey(
             .clip(shape)
             .background(if (pressed) palette.keyBgPressed else palette.specialKeyBg)
             .then(if (showBorder) Modifier.border(0.75.dp, palette.keyBorder, shape) else Modifier)
-            .pointerInput(allowWordDelete) {
-                detectTapGestures(
-                    onPress = {
-                        pressed = true
-                        onDelete(false)
-                        val repeatJob = scope.launch {
-                            delay(380)
-                            var tick = 0
-                            while (isActive) {
-                                onDelete(allowWordDelete && tick >= 6)
-                                delay(if (tick < 6) 75L else 120L)
-                                tick++
-                            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    currentOnDelete(false)
+                    val repeatJob = scope.launch {
+                        delay(360L)
+                        var tick = 0
+                        while (isActive) {
+                            currentOnDelete(currentAllowWord && tick >= 6)
+                            delay(if (tick < 6) 65L else 110L)
+                            tick++
                         }
-                        tryAwaitRelease()
+                    }
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
                         repeatJob.cancel()
                         pressed = false
                     }
-                )
+                }
             }
     ) {
         Icon(
@@ -1004,56 +1022,85 @@ private fun RepeatingBackspaceKey(
     }
 }
 
+/**
+ * Unified single-pointerInput spacebar so tap and horizontal cursor scrubbing
+ * never fight or swallow fast space taps.
+ */
 @Composable
 private fun SpacebarSwipeKey(
     label: String,
     palette: KeyboardThemePalette,
     height: Dp,
-    radius: Dp,
+    shape: Shape,
     showBorder: Boolean,
     enableCursorSwipe: Boolean,
     modifier: Modifier = Modifier,
     onTap: () -> Unit,
     onMoveCursor: (Int) -> Unit
 ) {
-    val shape = RoundedCornerShape(radius)
-    var accumX by remember { mutableFloatStateOf(0f) }
+    var pressed by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf(false) }
+    val currentTap by rememberUpdatedState(onTap)
+    val currentMoveCursor by rememberUpdatedState(onMoveCursor)
+    val currentSwipeEnabled by rememberUpdatedState(enableCursorSwipe)
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .height(height)
             .clip(shape)
-            .background(if (scrubbing) palette.accentStart.copy(alpha = 0.25f) else palette.spaceKeyBg)
+            .background(
+                when {
+                    scrubbing -> palette.accentStart.copy(alpha = 0.25f)
+                    pressed -> palette.keyBgPressed
+                    else -> palette.spaceKeyBg
+                }
+            )
             .then(if (showBorder) Modifier.border(0.75.dp, palette.keyBorder, shape) else Modifier)
-            .pointerInput(enableCursorSwipe) {
-                detectTapGestures(onTap = { onTap() })
-            }
-            .then(
-                if (enableCursorSwipe) {
-                    Modifier.pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    val startX = down.position.x
+                    var accumX = 0f
+                    var lastX = startX
+                    var dragged = false
+                    val dragSlopPx = viewConfiguration.touchSlop
+                    val stepPx = 18f
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            break
+                        }
+                        if (currentSwipeEnabled) {
+                            val dx = change.position.x - lastX
+                            lastX = change.position.x
+                            if (!dragged && abs(change.position.x - startX) > dragSlopPx) {
+                                dragged = true
                                 scrubbing = true
-                                accumX = 0f
-                            },
-                            onDragEnd = { scrubbing = false },
-                            onDragCancel = { scrubbing = false },
-                            onHorizontalDrag = { change, dragAmount ->
+                                accumX = change.position.x - startX
                                 change.consume()
-                                accumX += dragAmount
-                                val stepPx = 18f
+                            } else if (dragged) {
+                                change.consume()
+                                accumX += dx
                                 if (abs(accumX) >= stepPx) {
                                     val steps = (accumX / stepPx).toInt()
-                                    onMoveCursor(steps)
+                                    currentMoveCursor(steps)
                                     accumX -= steps * stepPx
                                 }
                             }
-                        )
+                        }
                     }
-                } else Modifier
-            )
+
+                    pressed = false
+                    scrubbing = false
+                    if (!dragged) {
+                        currentTap()
+                    }
+                }
+            }
     ) {
         Text(
             text = if (scrubbing) "◄  cursor  ►" else label,
@@ -1069,20 +1116,19 @@ private fun SpacebarSwipeKey(
 @Composable
 private fun EnterActionKey(
     enterAction: EnterActionType,
-    palette: KeyboardThemePalette,
+    accentGradient: Brush,
     height: Dp,
-    radius: Dp,
+    shape: Shape,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(radius)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .testTag("keyboard_enter_key")
             .height(height)
             .clip(shape)
-            .background(Brush.linearGradient(listOf(palette.accentStart, palette.accentEnd)))
+            .background(accentGradient)
             .clickable(onClick = onClick)
     ) {
         if (enterAction == EnterActionType.ENTER) {
@@ -1108,7 +1154,8 @@ private fun EnterActionKey(
 private fun NumericKeypad(
     palette: KeyboardThemePalette,
     keyHeight: Dp,
-    keyRadius: Dp,
+    keyShape: Shape,
+    accentGradient: Brush,
     showBorders: Boolean,
     enterAction: EnterActionType,
     onKey: (String) -> Unit,
@@ -1126,8 +1173,9 @@ private fun NumericKeypad(
                     when (key) {
                         "⌫" -> SpecialKeyButton(
                             palette = palette,
+                            accentGradient = accentGradient,
                             height = keyHeight,
-                            radius = keyRadius,
+                            shape = keyShape,
                             showBorder = showBorders,
                             active = false,
                             modifier = Modifier.weight(1f),
@@ -1137,8 +1185,9 @@ private fun NumericKeypad(
                         }
                         " " -> SpecialKeyButton(
                             palette = palette,
+                            accentGradient = accentGradient,
                             height = keyHeight,
-                            radius = keyRadius,
+                            shape = keyShape,
                             showBorder = showBorders,
                             active = false,
                             modifier = Modifier.weight(1f),
@@ -1147,11 +1196,12 @@ private fun NumericKeypad(
                             Text("ABC", fontFamily = OutfitFamily, fontWeight = FontWeight.SemiBold, color = palette.keyText)
                         }
                         else -> GlassKeyCap(
+                            rawKey = key,
                             label = key,
                             hint = null,
                             palette = palette,
                             height = keyHeight,
-                            radius = keyRadius,
+                            shape = keyShape,
                             showBorder = showBorders,
                             modifier = Modifier.weight(1f),
                             onTap = { onKey(key) },
@@ -1163,9 +1213,9 @@ private fun NumericKeypad(
         }
         EnterActionKey(
             enterAction = enterAction,
-            palette = palette,
+            accentGradient = accentGradient,
             height = keyHeight,
-            radius = keyRadius,
+            shape = keyShape,
             modifier = Modifier.fillMaxWidth(),
             onClick = onEnter
         )

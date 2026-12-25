@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -43,22 +44,22 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Spellcheck
 import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -86,9 +87,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Glowing Petediano Intelligence (PI) pill button:
+ * Compact Petediano Intelligence (PI) button:
  * - Quick tap (< 2s): Instant Grammar Fix via Gemini 3.5 Flash-Lite.
- * - Hold for 2 seconds: Animated progress ring fills up and opens the 8-action PI menu.
+ * - Hold for 2 seconds: Animated progress bar fills up and opens the 8-action PI menu.
  */
 @Composable
 fun PiHoldButton(
@@ -101,33 +102,35 @@ fun PiHoldButton(
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val currentQuickTap by rememberUpdatedState(onQuickTap)
+    val currentLongHold by rememberUpdatedState(onLongHoldComplete)
     var isPressing by remember { mutableStateOf(false) }
     var holdProgress by remember { mutableFloatStateOf(0f) }
     val cdText = stringResource(R.string.cd_pi_button)
 
-    val gradient = Brush.linearGradient(listOf(palette.accentStart, palette.accentEnd))
+    val buttonShape = remember { RoundedCornerShape(10.dp) }
+    val activeGradient = remember(palette.accentStart, palette.accentEnd) {
+        Brush.linearGradient(listOf(palette.accentStart, palette.accentEnd))
+    }
+    val idleGradient = remember(palette.accentStart, palette.accentEnd) {
+        Brush.linearGradient(
+            listOf(
+                palette.accentStart.copy(alpha = 0.24f),
+                palette.accentEnd.copy(alpha = 0.24f)
+            )
+        )
+    }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .testTag("pi_button")
             .semantics { contentDescription = cdText }
-            .height(38.dp)
-            .clip(RoundedCornerShape(19.dp))
-            .background(
-                if (isActive || isPressing) gradient
-                else Brush.linearGradient(
-                    listOf(
-                        palette.accentStart.copy(alpha = 0.28f),
-                        palette.accentEnd.copy(alpha = 0.28f)
-                    )
-                )
-            )
-            .border(
-                width = 1.dp,
-                brush = gradient,
-                shape = RoundedCornerShape(19.dp)
-            )
+            .height(36.dp)
+            .widthIn(min = 38.dp)
+            .clip(buttonShape)
+            .background(if (isActive || isPressing) activeGradient else idleGradient)
+            .border(width = 1.dp, brush = activeGradient, shape = buttonShape)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
@@ -144,7 +147,7 @@ fun PiHoldButton(
                                 if (elapsed >= holdDurationMs) {
                                     completedLongHold = true
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onLongHoldComplete()
+                                    currentLongHold()
                                     break
                                 }
                                 delay(stepMs)
@@ -156,52 +159,37 @@ fun PiHoldButton(
                         holdProgress = 0f
                         if (released && !completedLongHold) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onQuickTap()
+                            currentQuickTap()
                         }
                     }
                 )
             }
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 9.dp)
     ) {
         if (holdProgress > 0f) {
             Canvas(modifier = Modifier.matchParentSize()) {
-                drawRoundRect(
-                    brush = gradient,
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(19.dp.toPx()),
-                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
-                    alpha = 0.9f
-                )
+                val inset = 4.dp.toPx()
+                val y = size.height - 2.5.dp.toPx()
                 drawLine(
                     color = Color.White,
-                    start = androidx.compose.ui.geometry.Offset(8.dp.toPx(), size.height - 3.dp.toPx()),
+                    start = androidx.compose.ui.geometry.Offset(inset, y),
                     end = androidx.compose.ui.geometry.Offset(
-                        8.dp.toPx() + (size.width - 16.dp.toPx()) * holdProgress,
-                        size.height - 3.dp.toPx()
+                        inset + (size.width - inset * 2f) * holdProgress,
+                        y
                     ),
-                    strokeWidth = 2.5.dp.toPx(),
+                    strokeWidth = 2.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             }
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if (isBusy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    color = Color.White,
-                    strokeWidth = 2.dp
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
+        if (isBusy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(15.dp),
+                color = Color.White,
+                strokeWidth = 2.dp
+            )
+        } else {
             Text(
                 text = "PI",
                 fontFamily = OutfitFamily,
@@ -586,7 +574,7 @@ fun PiResultCard(
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Undo, contentDescription = "Restore original", tint = palette.keyText, modifier = Modifier.size(15.dp))
+                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Restore original", tint = palette.keyText, modifier = Modifier.size(15.dp))
                     }
 
                     Row(

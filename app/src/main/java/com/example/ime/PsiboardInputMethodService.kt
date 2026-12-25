@@ -1,7 +1,9 @@
 package com.example.ime
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
@@ -53,6 +55,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Production Android InputMethodService supporting Android 7.0+ (API 24–37).
@@ -82,6 +85,8 @@ class PsiboardInputMethodService :
     private var vibrator: Vibrator? = null
 
     private var piJob: Job? = null
+    private var suggestionJob: Job? = null
+    private var lastSuggestionKey: String = ""
     private var lastSpaceTapMs: Long = 0L
 
     private var shiftState by mutableStateOf(ShiftState.SHIFTED)
@@ -129,8 +134,7 @@ class PsiboardInputMethodService :
             decorView.setViewTreeViewModelStoreOwner(this)
             decorView.setViewTreeSavedStateRegistryOwner(this)
         }
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        lifecycleRegistry.currentState = Lifecycle.State.RESUMED
 
         return ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@PsiboardInputMethodService)
@@ -182,6 +186,24 @@ class PsiboardInputMethodService :
         refreshCapitalizationAndSuggestions()
     }
 
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        voiceController.stop()
+        piJob?.cancel()
+        suggestionJob?.cancel()
+        if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            lifecycleRegistry.currentState = Lifecycle.State.STARTED
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            suggestionJob?.cancel()
+            lastSuggestionKey = ""
+        }
+    }
+
     override fun onUpdateSelection(
         oldSelStart: Int,
         oldSelEnd: Int,
@@ -191,17 +213,18 @@ class PsiboardInputMethodService :
         candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        refreshCapitalizationAndSuggestions()
+        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) {
+            refreshCapitalizationAndSuggestions()
+        }
     }
 
     override fun onDestroy() {
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
         voiceController.stop()
         piJob?.cancel()
+        suggestionJob?.cancel()
         serviceScope.cancel()
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         store.clear()
         super.onDestroy()
     }
@@ -266,7 +289,13 @@ class PsiboardInputMethodService :
             val deleteCount = if (lastSpace >= 0) before.length - lastSpace - 1 else before.length
             ic.deleteSurroundingText(deleteCount.coerceAtLeast(1), 0)
         } else {
-            ic.deleteSurroundingText(1, 0)
+            val before = ic.getTextBeforeCursor(2, 0)
+            val deleteCount = if (
+                before != null && before.length == 2 &&
+                Character.isLowSurrogate(before[1]) &&
+                Character.isHighSurrogate(before[0])
+            ) 2 else 1
+            ic.deleteSurroundingText(deleteCount, 0)
         }
         refreshCapitalizationAndSuggestions()
     }
@@ -274,7 +303,8 @@ class PsiboardInputMethodService :
     override fun onMoveCursor(delta: Int) {
         val ic = currentInputConnection ?: return
         val extracted = ic.getExtractedText(ExtractedTextRequest(), 0) ?: return
-        val target = (extracted.selectionEnd + delta).coerceIn(0, extracted.text.length)
+        val text = extracted.text ?: return
+        val target = (extracted.selectionEnd + delta).coerceIn(0, text.length)
         ic.setSelection(target, target)
     }
 
@@ -431,8 +461,17 @@ class PsiboardInputMethodService :
 
     private fun captureSystemClipboard() {
         if (isPasswordField || prefs.settings.value.incognitoMode) return
+        val clip = runCatching { clipboardManager?.primaryClip }.getOrNull() ?: return
+        // Android 13+: never persist clips marked sensitive by password managers or OTP apps
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val isSensitive = clip.description?.extras?.getBoolean(
+                ClipDescription.EXTRA_IS_SENSITIVE,
+                false
+            ) == true
+            if (isSensitive) return
+        }
         val text = runCatching {
-            clipboardManager?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+            clip.getItemAt(0)?.coerceToText(this)?.toString()
         }.getOrNull()
         if (!text.isNullOrBlank()) {
             serviceScope.launch(Dispatchers.IO) {
@@ -474,13 +513,30 @@ class PsiboardInputMethodService :
     }
 
     private fun readRecentWords(includeCurrent: Boolean): Pair<String, String> {
-        val before = currentInputConnection?.getTextBeforeCursor(80, 0)?.toString().orEmpty()
-        val tokens = before.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        val pool = if (!includeCurrent && tokens.isNotEmpty() && !before.endsWith(" ")) {
-            tokens.dropLast(1)
-        } else tokens
-        val prev1 = pool.lastOrNull().orEmpty().trim(',', '.', '!', '?')
-        val prev2 = if (pool.size >= 2) pool[pool.size - 2].trim(',', '.', '!', '?') else ""
+        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        var end = before.length - 1
+        while (end >= 0 && before[end].isWhitespace()) end--
+        if (end < 0) return "" to ""
+
+        val endedWithSpace = end < before.length - 1
+        var skipWord = !includeCurrent && !endedWithSpace
+
+        var prev1 = ""
+        var prev2 = ""
+        var i = end
+        while (i >= 0 && prev2.isEmpty()) {
+            while (i >= 0 && before[i].isWhitespace()) i--
+            if (i < 0) break
+            val wordEnd = i + 1
+            while (i >= 0 && !before[i].isWhitespace()) i--
+            val token = before.substring(i + 1, wordEnd).trim(',', '.', '!', '?')
+            if (token.isEmpty()) continue
+            if (skipWord) {
+                skipWord = false
+                continue
+            }
+            if (prev1.isEmpty()) prev1 = token else prev2 = token
+        }
         return prev1 to prev2
     }
 
@@ -493,27 +549,47 @@ class PsiboardInputMethodService :
             val shouldCap = before.isEmpty() ||
                 before.endsWith("\n") ||
                 before.trimEnd().let { it.isNotEmpty() && it.last() in ".?!" && before.endsWith(" ") }
-            shiftState = if (shouldCap) ShiftState.SHIFTED else ShiftState.LOWER
+            val nextShift = if (shouldCap) ShiftState.SHIFTED else ShiftState.LOWER
+            if (shiftState != nextShift) shiftState = nextShift
         }
 
         if (!isPasswordField && settings.showSuggestions) {
             val current = readCurrentWord()
             val (prev1, prev2) = readRecentWords(includeCurrent = current.isEmpty())
-            serviceScope.launch(Dispatchers.IO) {
+            val queryKey = "$current|$prev1|$prev2"
+            if (queryKey == lastSuggestionKey) return
+            lastSuggestionKey = queryKey
+
+            // Fast synchronous instant preview while Room lookup completes
+            if (current.isEmpty() && prev1.isEmpty()) {
+                suggestionJob?.cancel()
+                suggestions = SuggestionEngine.suggest(currentWord = "", previousWord = "")
+                return
+            }
+
+            suggestionJob?.cancel()
+            suggestionJob = serviceScope.launch(Dispatchers.IO) {
                 val learned = if (current.isNotEmpty()) {
                     repository.searchLearnedWords(current).map { it.word }
                 } else emptyList()
                 val personalNext = repository.predictPersonalNextWords(prev2, prev1, limit = 4)
-                suggestions = SuggestionEngine.suggest(
+                val computed = SuggestionEngine.suggest(
                     currentWord = current,
                     previousWord = prev1,
                     secondPreviousWord = prev2,
                     learnedWords = learned,
                     personalNextWords = personalNext
                 )
+                withContext(Dispatchers.Main.immediate) {
+                    if (queryKey == lastSuggestionKey) {
+                        suggestions = computed
+                    }
+                }
             }
         } else {
-            suggestions = emptyList()
+            suggestionJob?.cancel()
+            lastSuggestionKey = ""
+            if (suggestions.isNotEmpty()) suggestions = emptyList()
         }
     }
 

@@ -37,7 +37,11 @@ class VoiceTypingController(
         }
         stop()
 
-        val speech = SpeechRecognizer.createSpeechRecognizer(context)
+        val speech = runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
+        if (speech == null) {
+            _state.value = VoiceUiState.Error("Voice typing is unavailable on this device right now.")
+            return
+        }
         recognizer = speech
         speech.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
@@ -72,7 +76,7 @@ class VoiceTypingController(
 
             override fun onError(error: Int) {
                 val msg = when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH -> "No speech heard. Tap mic to try again."
+                    SpeechRecognizer.ERROR_NO_MATCH -> "No speech heard. Tap to try again."
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                         "Network error during voice typing."
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
@@ -88,8 +92,13 @@ class VoiceTypingController(
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
         }
-        speech.startListening(intent)
-        _state.value = VoiceUiState.Listening
+        val started = runCatching { speech.startListening(intent) }.isSuccess
+        if (started) {
+            _state.value = VoiceUiState.Listening
+        } else {
+            stop()
+            _state.value = VoiceUiState.Error("Could not start voice typing. Try again.")
+        }
     }
 
     fun stop() {

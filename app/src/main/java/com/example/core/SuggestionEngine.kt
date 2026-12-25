@@ -80,6 +80,9 @@ object SuggestionEngine {
         "wouldn't", "shouldn't", "isn't", "aren't", "wasn't", "doesn't"
     ).distinct()
 
+    private val baseWordsLower: List<String> = baseWords.map { it.lowercase() }
+    private val baseWordsLowerMap: Map<String, String> = baseWordsLower.zip(baseWords).toMap()
+
     private val trigramMap: Map<String, List<String>> = mapOf(
         "on my" to listOf("way", "phone", "side"),
         "i am" to listOf("going", "working", "ready"),
@@ -186,24 +189,26 @@ object SuggestionEngine {
             }
         }
 
-        // 4. Built-in dictionary exact + prefix matches
-        val exact = baseWords.firstOrNull { it.equals(lowerPrefix, ignoreCase = true) }
-        if (exact != null) merged.add(applyCase(exact, isCapitalized, isAllCaps))
+        // 4. Built-in dictionary exact + prefix matches (zero per-word lowercase allocations)
+        baseWordsLowerMap[lowerPrefix]?.let { exact ->
+            merged.add(applyCase(exact, isCapitalized, isAllCaps))
+        }
 
-        for (word in baseWords) {
+        for (i in baseWords.indices) {
             if (merged.size >= maxResults) break
-            if (word.lowercase().startsWith(lowerPrefix)) {
-                merged.add(applyCase(word, isCapitalized, isAllCaps))
+            if (baseWordsLower[i].startsWith(lowerPrefix)) {
+                merged.add(applyCase(baseWords[i], isCapitalized, isAllCaps))
             }
         }
 
         // 5. Fuzzy typo fallback (edit distance 1) for words length >= 3
         if (merged.size < maxResults && lowerPrefix.length >= 3) {
-            for (word in baseWords) {
+            val prefixLen = lowerPrefix.length
+            for (i in baseWords.indices) {
                 if (merged.size >= maxResults) break
-                val wl = word.lowercase()
-                if (abs(wl.length - lowerPrefix.length) <= 1 && isEditDistanceOne(lowerPrefix, wl)) {
-                    merged.add(applyCase(word, isCapitalized, isAllCaps))
+                val wl = baseWordsLower[i]
+                if (abs(wl.length - prefixLen) <= 1 && isEditDistanceOne(lowerPrefix, wl)) {
+                    merged.add(applyCase(baseWords[i], isCapitalized, isAllCaps))
                 }
             }
         }

@@ -113,11 +113,22 @@ class KeyboardPrefs private constructor(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    @Volatile
+    private var cachedRawKey: String? = null
+    @Volatile
+    private var cachedHasKey: Boolean = false
+    @Volatile
+    private var cachedKeyPreview: String = ""
+    @Volatile
+    private var suppressListener = false
+
     private val _settings = MutableStateFlow(readSettings())
     val settings: StateFlow<KeyboardSettings> = _settings.asStateFlow()
 
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        _settings.value = readSettings()
+        if (!suppressListener) {
+            _settings.value = readSettings()
+        }
     }
 
     init {
@@ -126,11 +137,15 @@ class KeyboardPrefs private constructor(context: Context) {
 
     private fun readSettings(): KeyboardSettings {
         val rawEncrypted = prefs.getString(KEY_PI_CUSTOM_API_KEY, "").orEmpty()
-        val decrypted = if (rawEncrypted.isNotBlank()) SecureKeyStore.decrypt(rawEncrypted) else ""
-        val preview = when {
-            decrypted.length > 8 -> "${decrypted.take(4)}••••${decrypted.takeLast(4)}"
-            decrypted.isNotEmpty() -> "••••••••"
-            else -> ""
+        if (rawEncrypted != cachedRawKey) {
+            val decrypted = if (rawEncrypted.isNotBlank()) SecureKeyStore.decrypt(rawEncrypted) else ""
+            cachedRawKey = rawEncrypted
+            cachedHasKey = decrypted.isNotBlank()
+            cachedKeyPreview = when {
+                decrypted.length > 8 -> "${decrypted.take(4)}••••${decrypted.takeLast(4)}"
+                decrypted.isNotEmpty() -> "••••••••"
+                else -> ""
+            }
         }
         val providerId = prefs.getString(KEY_PI_PROVIDER, PiProviderMode.FIREBASE_AI_LOGIC.id)
         val provider = PiProviderMode.entries.firstOrNull { it.id == providerId }
@@ -170,14 +185,19 @@ class KeyboardPrefs private constructor(context: Context) {
             piCustomBaseUrl = prefs.getString(KEY_PI_BASE_URL, KeyboardSettings.DEFAULT_GEMINI_BASE_URL)
                 ?.takeIf { it.isNotBlank() } ?: KeyboardSettings.DEFAULT_GEMINI_BASE_URL,
             piDefaultTone = prefs.getString(KEY_PI_TONE, "Professional") ?: "Professional",
-            piHasCustomKey = decrypted.isNotBlank(),
-            piKeyPreview = preview
+            piHasCustomKey = cachedHasKey,
+            piKeyPreview = cachedKeyPreview
         )
     }
 
     fun update(block: SharedPreferences.Editor.() -> Unit) {
-        prefs.edit().apply(block).apply()
-        _settings.value = readSettings()
+        suppressListener = true
+        try {
+            prefs.edit().apply(block).apply()
+            _settings.value = readSettings()
+        } finally {
+            suppressListener = false
+        }
     }
 
     fun setThemeId(id: String) = update { putString(KEY_THEME_ID, id) }
@@ -195,9 +215,22 @@ class KeyboardPrefs private constructor(context: Context) {
             putFloat(KEY_FLOAT_Y, 0f)
         }
     }
-    fun setFloatingOffset(dx: Float, dy: Float) = update {
-        putFloat(KEY_FLOAT_X, dx.coerceIn(-120f, 120f))
-        putFloat(KEY_FLOAT_Y, dy.coerceIn(-160f, 40f))
+    fun setFloatingOffset(dx: Float, dy: Float) {
+        val clampedX = dx.coerceIn(-120f, 120f)
+        val clampedY = dy.coerceIn(-160f, 40f)
+        _settings.value = _settings.value.copy(
+            floatingOffsetX = clampedX,
+            floatingOffsetY = clampedY
+        )
+        suppressListener = true
+        try {
+            prefs.edit()
+                .putFloat(KEY_FLOAT_X, clampedX)
+                .putFloat(KEY_FLOAT_Y, clampedY)
+                .apply()
+        } finally {
+            suppressListener = false
+        }
     }
     fun toggleToolbarTool(toolId: String) {
         val current = _settings.value.enabledToolbarTools.toMutableSet()
